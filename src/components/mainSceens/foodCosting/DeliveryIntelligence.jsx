@@ -39,15 +39,15 @@ const difference = (current, projected, isPercent) => {
 const Checklist = ({ items }) => {
   if (!items?.length) return null;
   return (
-    <div className="grid gap-2 sm:grid-cols-2">
+    <div className={`grid gap-2 ${items.length > 1 ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
       {items.map((item) => (
-        <div key={item.id} className="flex items-start gap-3 rounded-xl border border-gray-100 bg-gray-50 px-3 py-2 text-sm">
-          <span className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${item.done ? 'bg-emerald-100 text-emerald-700' : 'bg-white text-gray-500'}`}>
+        <div key={item.id} className="flex items-start gap-3 rounded-xl border border-gray-100 bg-gray-50 px-3 py-3 text-sm">
+          <span className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${item.done ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
             {item.done ? 'Done' : 'Open'}
           </span>
           <span className="min-w-0">
-            <span className="block font-medium text-gray-900">{item.label}</span>
-            {item.detail ? <span className="block text-xs text-gray-500">{item.detail}</span> : null}
+            <span className="block font-medium leading-5 text-gray-900">{item.label}</span>
+            {item.detail ? <span className="mt-0.5 block text-xs leading-5 text-gray-500">{item.detail}</span> : null}
           </span>
         </div>
       ))}
@@ -189,13 +189,15 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
     const needsDeliverySetup = report.empty_state.primary_action === 'setup_third_party';
     return (
       <Card className="shadow-sm border border-gray-100">
-        <div className="flex flex-col gap-6 lg:flex-row lg:items-center">
-          <img src={lioMascot} alt="LIO" className="mx-auto h-36 w-auto object-contain lg:mx-0" />
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+          <div className="mx-auto flex h-32 w-32 shrink-0 items-center justify-center rounded-2xl bg-orange-50 sm:mx-0">
+            <img src={lioMascot} alt="LIO" className="h-24 w-auto object-contain" />
+          </div>
           <div className="min-w-0 flex-1">
-            <h2 className="text-2xl font-semibold text-gray-900">
+            <h2 className="m-0 text-xl font-semibold text-gray-900">
               {needsDeliverySetup ? 'Choose your delivery platforms' : 'Delivery Intelligence needs menu costs'}
             </h2>
-            <p className="mt-2 max-w-3xl text-gray-600">{report.empty_state.message}</p>
+            <p className="mb-0 mt-2 max-w-2xl text-sm leading-6 text-gray-600">{report.empty_state.message}</p>
             <Button
               type="primary"
               size="large"
@@ -204,9 +206,14 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
             >
               {report.empty_state.primary_label}
             </Button>
-            <Checklist items={report.checklist} />
           </div>
         </div>
+        {report.checklist?.length ? (
+          <div className="mt-6 border-t border-gray-100 pt-4">
+            <p className="mb-3 text-sm font-semibold text-gray-900">Before this page can open</p>
+            <Checklist items={report.checklist} />
+          </div>
+        ) : null}
       </Card>
     );
   }
