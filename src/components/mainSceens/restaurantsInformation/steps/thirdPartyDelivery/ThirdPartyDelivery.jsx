@@ -144,10 +144,12 @@ const ThirdPartyDelivery = ({ data, updateData, errors = {} }) => {
           {(data?.providers || []).map((provider, index) => {
             const providerName = provider.providerName || provider.provider_name || "";
             const providerFee = provider.providerFee || provider.provider_fee || "";
+            const providerError = errors?.[provider.id] || {};
 
             return (
               <div
                 key={provider.id}
+                id={`provider-${provider.id}`}
                 className="border border-gray-200 rounded-lg bg-gray-50 p-4"
               >
                 <div className="text-xs font-semibold text-gray-700 mb-3">
@@ -166,10 +168,14 @@ const ThirdPartyDelivery = ({ data, updateData, errors = {} }) => {
                       id={`providerName-${provider.id}`}
                       placeholder="Select Provider Name"
                       className="w-full h-11 rounded-lg text-sm"
+                      status={providerError.name ? "error" : undefined}
                       value={providerName || undefined}
                       onChange={(value) => updateProvider(provider.id, "providerName", value)}
                       options={getAvailableProviderOptions(provider.id)}
                     />
+                    {providerError.name ? (
+                      <p className="mt-1 mb-0 text-xs leading-5 text-red-600">{providerError.name}</p>
+                    ) : null}
                   </div>
 
                   <div>
@@ -183,10 +189,14 @@ const ThirdPartyDelivery = ({ data, updateData, errors = {} }) => {
                       id={`providerFee-${provider.id}`}
                       placeholder="Select percentage"
                       className="w-full h-11 rounded-lg text-sm"
+                      status={providerError.fee ? "error" : undefined}
                       value={providerFee || undefined}
                       onChange={(value) => updateProvider(provider.id, "providerFee", value)}
                       options={percentageOptions}
                     />
+                    {providerError.fee ? (
+                      <p className="mt-1 mb-0 text-xs leading-5 text-red-600">{providerError.fee}</p>
+                    ) : null}
                   </div>
                 </div>
 

@@ -181,6 +181,9 @@ body {
 
 .ant-message-notice-content {
   z-index: 1010 !important;
+  height: auto !important;
+  white-space: normal !important;
+  max-width: min(560px, calc(100vw - 32px));
 }
 
 .ant-layout {

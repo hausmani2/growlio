@@ -473,6 +473,16 @@ export const implementDeliveryRecommendation = async (payload) => {
   return res.data;
 };
 
+export const uploadDeliveryStatement = async (payload) => {
+  const { restaurant_id, location_id } = withIds();
+  const res = await apiPost('/food_costing/delivery-intelligence/statements/', {
+    restaurant_id,
+    location_id,
+    ...payload,
+  });
+  return res.data;
+};
+
 export const trackDeliveryRecommendation = async (id) => {
   const { restaurant_id, location_id } = withIds();
   const res = await apiPost(

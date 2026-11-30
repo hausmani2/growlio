@@ -22,7 +22,7 @@ const ThirdPartyDeliveryWrapperContent = () => {
     loadExistingOnboardingData,
   } = useStore();
 
-  const { validationErrors, clearFieldError, validateStep } = useStepValidation();
+  const { clearFieldError, validateStep } = useStepValidation();
   const goToBudget = () => {
     if (isOnBoardingCompleted) {
       navigate("/dashboard/budget");
@@ -41,6 +41,7 @@ const ThirdPartyDeliveryWrapperContent = () => {
     third_party: true, // Always enabled on this screen
     providers: [],
   });
+  const [fieldErrors, setFieldErrors] = useState({});
 
   // Load existing onboarding data when opening "Your Setup" menu item
   const hasLoadedRef = useRef(false);
@@ -49,7 +50,7 @@ const ThirdPartyDeliveryWrapperContent = () => {
       if (isUpdateMode && !hasLoadedRef.current) {
         hasLoadedRef.current = true;
         try {
-          await loadExistingOnboardingData();
+          await loadExistingOnboardingData(true);
         } catch (error) {
           console.error('Error loading onboarding data:', error);
           hasLoadedRef.current = false; // Allow retry on error
@@ -147,10 +148,14 @@ const ThirdPartyDeliveryWrapperContent = () => {
         });
       }
 
+      const savedProviders = processedProviders.filter(
+        (provider) => provider.providerName || provider.providerFee
+      );
+      const deliveryIsOn = Array.isArray(data)
+        ? savedProviders.length > 0
+        : Boolean(data.third_party) || savedProviders.length > 0;
       setThirdPartyData({
-        third_party: (Array.isArray(data) ? data.length > 0 : data.third_party !== undefined) 
-          ? (Array.isArray(data) ? true : data.third_party) 
-          : (processedProviders.length > 0),
+        third_party: deliveryIsOn,
         providers: processedProviders,
       });
     }
@@ -167,6 +172,7 @@ const ThirdPartyDeliveryWrapperContent = () => {
   const updateData = (field, value) => {
     setThirdPartyData((prev) => ({ ...prev, [field]: value }));
     clearFieldError(field);
+    if (field === "providers") setFieldErrors({});
   };
 
   const handleSave = async () => {
@@ -176,22 +182,50 @@ const ThirdPartyDeliveryWrapperContent = () => {
     const validProviders = thirdPartyData.providers?.filter((p) => p.providerName && p.providerFee) || [];
 
     if (isThirdPartyEnabled) {
+      const providerProblems = {};
+      (thirdPartyData.providers || []).forEach((provider, index) => {
+        const providerName = provider.providerName || provider.provider_name;
+        const providerFee = provider.providerFee || provider.provider_fee;
+        if (providerName && !providerFee) {
+          providerProblems[provider.id] = {
+            fee: `Select a percentage for ${providerName}.`,
+          };
+        } else if (providerFee && !providerName) {
+          providerProblems[provider.id] = {
+            name: `Select a provider name for provider ${index + 1}.`,
+          };
+        }
+      });
+
+      if (Object.keys(providerProblems).length > 0) {
+        setFieldErrors(providerProblems);
+        message.error(
+          Object.values(providerProblems)
+            .map((problem) => problem.fee || problem.name)
+            .join(" ")
+        );
+        const firstProblemId = Object.keys(providerProblems)[0];
+        document.getElementById(`provider-${firstProblemId}`)?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+        return false;
+      }
+
       // Toggle ON → at least one valid provider is compulsory
       if (validProviders.length === 0) {
         message.error("Please add at least one provider with a name and fee, or turn off third-party delivery.");
         return false;
       }
 
-      const isValid = validateStep("Third Party", {
+      if (!validateStep("Third Party", {
         third_party: true,
         providers: thirdPartyData.providers,
-      });
-
-      if (!isValid) {
-        const firstError = Object.values(validationErrors)[0];
-        message.error(firstError);
+      })) {
+        message.error("Each provider needs both a name and a percentage.");
         return false;
       }
+      setFieldErrors({});
     }
 
     // Prepare step data
@@ -236,7 +270,11 @@ const ThirdPartyDeliveryWrapperContent = () => {
           <LoadingSpinner message="Saving third-party delivery..." size="medium" />
         </div>
         <div className="opacity-50 pointer-events-none">
-          <ThirdPartyDelivery data={thirdPartyData} updateData={updateData} errors={validationErrors} />
+          <ThirdPartyDelivery
+            data={thirdPartyData}
+            updateData={updateData}
+            errors={fieldErrors}
+          />
         </div>
       </div>
     );
@@ -252,7 +290,7 @@ const ThirdPartyDeliveryWrapperContent = () => {
       </div>
 
       {/* Content card */}
-      <ThirdPartyDelivery data={thirdPartyData} updateData={updateData} errors={validationErrors} />
+          <ThirdPartyDelivery data={thirdPartyData} updateData={updateData} errors={fieldErrors} />
 
       {/* Footer buttons (Skip / Next) */}
       {!isUpdateMode ? (

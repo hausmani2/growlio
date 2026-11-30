@@ -225,17 +225,14 @@ const useStepValidation = () => {
             } else {
                 // Validate each provider if they exist
                 data.providers.forEach((provider, index) => {
-                    if (provider.provider_name || provider.providerName) {
-                        // If provider has a name, it must also have a fee
-                        if (!provider.provider_fee && !provider.providerFee) {
-                            errors[`provider_${index}_fee`] = "Provider fee is required when provider name is provided";
-                        }
+                    const providerName = provider.provider_name || provider.providerName;
+                    const providerFee = provider.provider_fee || provider.providerFee;
+                    const providerLabel = providerName || `Provider ${index + 1}`;
+                    if (providerName && !providerFee) {
+                        errors[`provider_${index}_fee`] = `Select a percentage for ${providerLabel}.`;
                     }
-                    if (provider.provider_fee || provider.providerFee) {
-                        // If provider has a fee, it must also have a name
-                        if (!provider.provider_name && !provider.providerName) {
-                            errors[`provider_${index}_name`] = "Provider name is required when provider fee is provided";
-                        }
+                    if (providerFee && !providerName) {
+                        errors[`provider_${index}_name`] = `Select a provider name for provider ${index + 1}.`;
                     }
                 });
             }

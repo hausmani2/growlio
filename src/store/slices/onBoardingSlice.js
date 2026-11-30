@@ -1183,9 +1183,9 @@ const createOnBoardingSlice = (set, get) => ({
                         providers = data;
                         thirdParty = data.length > 0;
                     } else if (data.providers && Array.isArray(data.providers)) {
-                        // Data is an object with providers array
+                        // Saved providers mean delivery is on, even if an older flag says off.
                         providers = data.providers;
-                        thirdParty = data.third_party !== undefined ? data.third_party : (providers.length > 0);
+                        thirdParty = Boolean(data.third_party) || providers.length > 0;
                     } else if (data.third_party !== undefined) {
                         // Data has third_party flag but no providers array
                         thirdParty = data.third_party;

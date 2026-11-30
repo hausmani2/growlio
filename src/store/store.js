@@ -70,6 +70,7 @@ const useStore = create(
             selectedLocationId: null,
             locations: [],
             locationsRestaurantId: null,
+            lastLoadedOnboardingLocationId: null,
             
             // Onboarding slice reset
             completeOnboardingData: {
