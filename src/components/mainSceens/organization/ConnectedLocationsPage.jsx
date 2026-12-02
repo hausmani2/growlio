@@ -37,7 +37,11 @@ import {
   isFranchiseReadOnlyView,
   setFranchiseViewLocationId,
 } from '../../../utils/franchiseContext';
-import { canManageOrganization, getActivePlan } from '../../../utils/organizationAccess';
+import {
+  canManageOrganization,
+  getActivePlan,
+  isRestaurantOwnerFromUser,
+} from '../../../utils/organizationAccess';
 
 const { Text } = Typography;
 
@@ -61,6 +65,7 @@ const statusLabel = (s) => {
 const ConnectedLocationsPage = () => {
   const navigate = useNavigate();
   const { restaurantId, isOwner, loading: roleLoading } = useRestaurantRole();
+  const user = useStore((s) => s.user);
   const subscriptionDetails = useStore((s) => s.subscriptionDetails);
   const currentPackage = useStore((s) => s.currentPackage);
   const subscriptionDetailsLoading = useStore((s) => s.subscriptionDetailsLoading);
@@ -70,7 +75,11 @@ const ConnectedLocationsPage = () => {
     () => getActivePlan(subscriptionDetails, currentPackage),
     [subscriptionDetails, currentPackage]
   );
-  const canUseNetwork = canManageOrganization(isOwner, activePlan);
+  const quickOwner = isRestaurantOwnerFromUser(user, restaurantId);
+  const canUseNetwork = canManageOrganization(isOwner || quickOwner, activePlan);
+  const accessPending =
+    (subscriptionDetailsLoading && !activePlan) ||
+    (roleLoading && !quickOwner && !isOwner);
 
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -381,7 +390,7 @@ const ConnectedLocationsPage = () => {
     [restaurantId]
   );
 
-  if (roleLoading || (subscriptionDetailsLoading && !activePlan)) {
+  if (accessPending) {
     return (
       <Card className="shadow-sm border border-gray-100">
         <div className="flex min-h-[240px] items-center justify-center text-gray-500">

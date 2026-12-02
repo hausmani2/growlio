@@ -21,7 +21,11 @@ import { apiGet, apiPost } from '../../../utils/axiosInterceptors';
 import useRestaurantRole from '../../../hooks/useRestaurantRole';
 import useStore from '../../../store/store';
 import { isFranchiseReadOnlyView } from '../../../utils/franchiseContext';
-import { canManageOrganization, getActivePlan } from '../../../utils/organizationAccess';
+import {
+  canManageOrganization,
+  getActivePlan,
+  isRestaurantOwnerFromUser,
+} from '../../../utils/organizationAccess';
 
 const { Text } = Typography;
 
@@ -225,6 +229,7 @@ const PackageViewModal = ({ packageData, open, onClose }) => {
 
 const SharedFoodCostingPage = () => {
   const { restaurantId, isOwner, loading: roleLoading } = useRestaurantRole();
+  const user = useStore((s) => s.user);
   const subscriptionDetails = useStore((s) => s.subscriptionDetails);
   const currentPackage = useStore((s) => s.currentPackage);
   const subscriptionDetailsLoading = useStore((s) => s.subscriptionDetailsLoading);
@@ -233,7 +238,11 @@ const SharedFoodCostingPage = () => {
     () => getActivePlan(subscriptionDetails, currentPackage),
     [subscriptionDetails, currentPackage]
   );
-  const canManage = canManageOrganization(isOwner, activePlan);
+  const quickOwner = isRestaurantOwnerFromUser(user, restaurantId);
+  const canManage = canManageOrganization(isOwner || quickOwner, activePlan);
+  const accessPending =
+    (subscriptionDetailsLoading && !activePlan) ||
+    (roleLoading && !quickOwner && !isOwner);
 
   const [packages, setPackages] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -265,19 +274,17 @@ const SharedFoodCostingPage = () => {
     if (isFranchiseReadOnlyView() || !restaurantId || canManage) return;
     setLoading(true);
     try {
-      const membershipRes = await apiGet(
-        `/restaurant_v2/franchise/network/membership/?restaurant_id=${restaurantId}`
-      );
+      const [membershipRes, packagesRes] = await Promise.all([
+        apiGet(`/restaurant_v2/franchise/network/membership/?restaurant_id=${restaurantId}`),
+        apiGet(
+          `/restaurant_v2/franchise/food-costing/packages/?restaurant_id=${restaurantId}&as=franchisee`
+        ).catch(() => ({ data: { results: [] } })),
+      ]);
       const connected = membershipRes?.data?.connected ? membershipRes.data : null;
       setMembership(connected);
-      if (!connected) {
-        setPackages([]);
-        return;
-      }
-      const res = await apiGet(
-        `/restaurant_v2/franchise/food-costing/packages/?restaurant_id=${restaurantId}&as=franchisee`
+      setPackages(
+        connected && Array.isArray(packagesRes?.data?.results) ? packagesRes.data.results : []
       );
-      setPackages(Array.isArray(res?.data?.results) ? res.data.results : []);
     } catch {
       setMembership(null);
       setPackages([]);
@@ -287,9 +294,10 @@ const SharedFoodCostingPage = () => {
   }, [restaurantId, canManage]);
 
   useEffect(() => {
+    if (accessPending) return;
     if (canManage) loadFranchisorPackages();
     else loadFranchiseePackages();
-  }, [canManage, loadFranchisorPackages, loadFranchiseePackages]);
+  }, [accessPending, canManage, loadFranchisorPackages, loadFranchiseePackages]);
 
   const handlePublishPackage = async (values) => {
     try {
@@ -349,7 +357,7 @@ const SharedFoodCostingPage = () => {
     }
   };
 
-  if (roleLoading || (subscriptionDetailsLoading && !activePlan) || (loading && !canManage)) {
+  if (accessPending || (loading && !canManage && membership === null)) {
     return (
       <Card className="shadow-sm border border-gray-100">
         <div className="flex min-h-[240px] items-center justify-center">
