@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Button, Layout, Modal } from 'antd';
 import Sidebar from './Sidebar';
-import { ArrowUpOutlined, HomeOutlined, InfoCircleOutlined, QuestionCircleOutlined, SettingOutlined, UserOutlined, FileTextOutlined, BellOutlined, MessageOutlined, ShopOutlined, TruckOutlined, DollarOutlined, StarOutlined, ShoppingOutlined, BookOutlined } from '@ant-design/icons';
+import { ArrowUpOutlined, HomeOutlined, InfoCircleOutlined, QuestionCircleOutlined, SettingOutlined, UserOutlined, FileTextOutlined, BellOutlined, MessageOutlined, ShopOutlined, TruckOutlined, DollarOutlined, StarOutlined, ShoppingOutlined, BookOutlined, BankOutlined } from '@ant-design/icons';
 import { useNavigate, useLocation } from 'react-router-dom';
 import Header from './Header';
 import useStore from '../../store/store';
@@ -17,6 +17,7 @@ import lioIcon from "../../assets/lio.png";
 import { getIncompleteSetupItems, getNextIncompleteSetupRoute, navigateToBudgetOrConnectPos, isOnboardingComplete, getConnectPosRoute, getFirstRestaurant } from '../../utils/onboardingUtils';
 import useRestaurantRole from '../../hooks/useRestaurantRole';
 import { isFranchiseReadOnlyView } from '../../utils/franchiseContext';
+import { canManageOrganization, getActivePlan } from '../../utils/organizationAccess';
 
 /**
  * Wrapper component
@@ -29,7 +30,7 @@ const Wrapper = ({ showSidebar = false, children, className }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isSimulationMode, setIsSimulationMode] = useState(false);
   const [franchiseReadonly, setFranchiseReadonly] = useState(() => isFranchiseReadOnlyView());
-  const { canManageLocations, canAccessSimulator, canAccessReportCard } = useRestaurantRole();
+  const { canManageLocations, canAccessSimulator, canAccessReportCard, isOwner } = useRestaurantRole();
   const restaurantId = useStore((state) => state.restaurantId);
   const selectedLocationId = useStore((state) => state.selectedLocationId);
   const unseenFindingsCount = useStore((state) => {
@@ -412,6 +413,30 @@ const Wrapper = ({ showSidebar = false, children, className }) => {
       label: 'Report Card',
       badgeCount: unseenFindingsCount,
       onClick: () => navigate('/dashboard/report-card'),
+    }] : []),
+    ...(!franchiseReadonly ? [{
+      key: 'my-organization',
+      icon: <BankOutlined />,
+      label: 'My Organization',
+      children: [
+        {
+          key: 'my-organization-overview',
+          label: 'Overview',
+          onClick: () => navigate('/dashboard/my-organization'),
+        },
+        ...(canManageOrganization(isOwner, getActivePlan(subscriptionDetails, currentPackage))
+          ? [{
+              key: 'my-organization-connected',
+              label: 'Connected Locations',
+              onClick: () => navigate('/dashboard/my-organization/connected-locations'),
+            }]
+          : []),
+        {
+          key: 'my-organization-shared',
+          label: 'Shared Food Costing',
+          onClick: () => navigate('/dashboard/my-organization/shared-food-costing'),
+        },
+      ],
     }] : []),
     {
       key: 'dashboard-summary',
