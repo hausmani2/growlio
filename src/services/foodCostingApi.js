@@ -86,6 +86,7 @@ export const archiveVendor = async (id) => {
 export const fetchIngredients = async ({
   search = '',
   category = '',
+  itemType = '',
   ordering = 'name',
   page = 1,
   pageSize = 25,
@@ -94,6 +95,7 @@ export const fetchIngredients = async ({
   const params = new URLSearchParams(query);
   if (search) params.set('search', search);
   if (category) params.set('category', category);
+  if (itemType) params.set('item_type', itemType);
   if (ordering) params.set('ordering', ordering);
   params.set('page', String(page));
   params.set('page_size', String(pageSize));

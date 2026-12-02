@@ -68,6 +68,7 @@ import {
 import MenuProfitabilitySimulator from './MenuProfitabilitySimulator';
 import MenuIntelligenceDashboard from './MenuIntelligenceDashboard';
 import IngredientEntryModal from './IngredientEntryModal';
+import PackagingEntryModal from './PackagingEntryModal';
 import { isApiTimeoutError } from '../../../utils/axiosInterceptors';
 import {
   ACCEPT_IMAGE_OR_PDF,
@@ -227,13 +228,18 @@ function MenuLineList({
   recipeIngredientChoices,
   recipeIngredientSelectOptions,
   onMove,
+  onCreateMissing,
   disabled,
 }) {
   const itemLabel = listName === 'packaging_lines' ? 'Item' : 'Ingredient';
+  const createLabel =
+    listName === 'packaging_lines' ? 'Create packaging' : 'Create ingredient';
+  const rowGrid =
+    'grid w-full min-w-0 grid-cols-[minmax(0,1.5fr)_68px_78px_64px_72px_auto] items-center gap-x-2';
   return (
     <Form.List name={listName}>
       {(fields, { add, remove }) => (
-        <div>
+        <div className="min-w-0 w-full">
           <div className="mb-3 flex items-center justify-between gap-3">
             <p className="m-0 text-base font-semibold text-gray-900">{title}</p>
             <Button
@@ -252,144 +258,163 @@ function MenuLineList({
               {addLabel}
             </Button>
           </div>
-          <div className="overflow-x-auto">
-            <div className="min-w-[760px]">
-              <div className="grid grid-cols-[minmax(160px,1.4fr)_92px_108px_84px_108px_148px] items-center gap-x-3 border-b border-gray-200 px-1 pb-2 text-xs font-medium text-gray-500">
-                <span>{itemLabel}</span>
-                <span>Quantity</span>
-                <span>Unit</span>
-                <span className="text-right">Cost</span>
-                <span className="text-right">Total</span>
-                <span />
-              </div>
-              <div>
-                {fields.map((field) => {
-                  const { key, ...fieldProps } = field;
-                  return (
-                    <div
-                      key={key}
-                      className="grid grid-cols-[minmax(160px,1.4fr)_92px_108px_84px_108px_148px] items-center gap-x-3 border-b border-gray-100 px-1 py-2.5"
-                    >
-                      <div>
-                        <Form.Item {...fieldProps} name={[field.name, 'ingredient_id']} hidden>
-                          <Input />
-                        </Form.Item>
-                        <Form.Item
-                          {...fieldProps}
-                          name={[field.name, 'name']}
-                          className="!mb-0"
-                          rules={disabled ? [] : [{ required: true, message: 'Required' }]}
-                        >
-                          <AutoComplete
-                            allowClear
-                            disabled={disabled}
-                            placeholder={
-                              listName === 'packaging_lines' ? 'Pizza box' : 'Ingredient'
-                            }
-                            options={recipeIngredientSelectOptions}
-                            filterOption={(input, option) =>
-                              String(option?.label || option?.value || '')
-                                .toLowerCase()
-                                .includes(String(input || '').toLowerCase())
-                            }
-                            onChange={(typed) => {
-                              const source =
-                                recipeIngredientChoices.length > 0
-                                  ? recipeIngredientChoices
-                                  : ingredients;
-                              const match = source.find(
-                                (item) =>
-                                  String(item.name || '').toLowerCase() ===
-                                  String(typed || '').trim().toLowerCase()
-                              );
-                              const lines = [...(menuForm.getFieldValue(listName) || [])];
-                              const current = lines[field.name] || {};
-                              lines[field.name] = {
-                                ...current,
-                                name: typed || '',
-                                ingredient_id: match?.id,
-                                ...(match?.standardized_unit
-                                  ? { unit: match.standardized_unit }
-                                  : {}),
-                              };
-                              menuForm.setFieldsValue({ [listName]: lines });
-                            }}
-                          />
-                        </Form.Item>
-                      </div>
+          <div className="min-w-0 w-full overflow-x-hidden">
+            <div
+              className={`${rowGrid} border-b border-gray-200 px-1 pb-2 text-xs font-medium text-gray-500`}
+            >
+              <span>{itemLabel}</span>
+              <span>Qty</span>
+              <span>Unit</span>
+              <span className="text-right">Cost</span>
+              <span className="text-right">Total</span>
+              <span />
+            </div>
+            <div className="min-w-0">
+              {fields.map((field) => {
+                const { key, ...fieldProps } = field;
+                return (
+                  <div
+                    key={key}
+                    className={`${rowGrid} border-b border-gray-100 px-1 py-2.5`}
+                  >
+                    <div className="min-w-0">
+                      <Form.Item {...fieldProps} name={[field.name, 'ingredient_id']} hidden>
+                        <Input />
+                      </Form.Item>
                       <Form.Item
                         {...fieldProps}
-                        name={[field.name, 'quantity']}
+                        name={[field.name, 'name']}
                         className="!mb-0"
                         rules={disabled ? [] : [{ required: true, message: 'Required' }]}
                       >
-                        <InputNumber className="w-full" min={0} step={0.1} disabled={disabled} />
-                      </Form.Item>
-                      <Form.Item {...fieldProps} name={[field.name, 'unit']} className="!mb-0">
-                        <Select options={UNIT_OPTIONS} disabled={disabled} />
-                      </Form.Item>
-                      <Form.Item shouldUpdate noStyle>
-                        {() => {
-                          const line = (menuForm.getFieldValue(listName) || [])[field.name] || {};
-                          const match = menuIngredientMatch(
-                            line,
-                            recipeIngredientChoices,
-                            ingredients
-                          );
-                          const { unitCost, total } = menuLineAmounts(line, match);
-                          const needsReview =
-                            Boolean(match) && (match.is_estimated_cost || unitCost <= 0);
-                          if (!match) {
-                            return (
-                              <>
-                                <span className="text-right text-sm text-gray-300">—</span>
-                                <span className="text-right text-xs text-gray-500">
-                                  {line.name ? 'New item' : 'Needs pricing'}
-                                </span>
-                              </>
-                            );
+                        <AutoComplete
+                          allowClear
+                          className="w-full"
+                          disabled={disabled}
+                          placeholder={
+                            listName === 'packaging_lines' ? 'Pizza box' : 'Ingredient'
                           }
+                          options={recipeIngredientSelectOptions}
+                          filterOption={(input, option) =>
+                            String(option?.label || option?.value || '')
+                              .toLowerCase()
+                              .includes(String(input || '').toLowerCase())
+                          }
+                          onChange={(typed) => {
+                            const source =
+                              recipeIngredientChoices.length > 0
+                                ? recipeIngredientChoices
+                                : ingredients;
+                            const match = source.find(
+                              (item) =>
+                                String(item.name || '').toLowerCase() ===
+                                String(typed || '').trim().toLowerCase()
+                            );
+                            const lines = [...(menuForm.getFieldValue(listName) || [])];
+                            const current = lines[field.name] || {};
+                            lines[field.name] = {
+                              ...current,
+                              name: typed || '',
+                              ingredient_id: match?.id,
+                              ...(match?.standardized_unit
+                                ? { unit: match.standardized_unit }
+                                : {}),
+                            };
+                            menuForm.setFieldsValue({ [listName]: lines });
+                          }}
+                        />
+                      </Form.Item>
+                    </div>
+                    <Form.Item
+                      {...fieldProps}
+                      name={[field.name, 'quantity']}
+                      className="!mb-0"
+                      rules={disabled ? [] : [{ required: true, message: 'Required' }]}
+                    >
+                      <InputNumber className="w-full" min={0} step={0.1} disabled={disabled} />
+                    </Form.Item>
+                    <Form.Item {...fieldProps} name={[field.name, 'unit']} className="!mb-0">
+                      <Select
+                        className="w-full"
+                        options={UNIT_OPTIONS}
+                        disabled={disabled}
+                        popupMatchSelectWidth={false}
+                      />
+                    </Form.Item>
+                    <Form.Item shouldUpdate noStyle>
+                      {() => {
+                        const line = (menuForm.getFieldValue(listName) || [])[field.name] || {};
+                        const match = menuIngredientMatch(
+                          line,
+                          recipeIngredientChoices,
+                          ingredients
+                        );
+                        const { unitCost, total } = menuLineAmounts(line, match);
+                        const needsReview =
+                          Boolean(match) && (match.is_estimated_cost || unitCost <= 0);
+                        if (!match) {
                           return (
                             <>
-                              <span className="text-right text-sm tabular-nums text-gray-700">
-                                ${unitCost.toFixed(2)}
-                              </span>
-                              <span className="text-right">
-                                <span className="block text-sm font-medium tabular-nums text-gray-900">
-                                  ${total.toFixed(2)}
-                                </span>
-                                {needsReview ? (
-                                  <span className="mt-1 inline-block whitespace-nowrap rounded bg-orange-50 px-1.5 py-0.5 text-[11px] font-medium leading-none text-orange-600">
-                                    Review
-                                  </span>
-                                ) : null}
+                              <span className="text-right text-sm text-gray-300">—</span>
+                              <span className="min-w-0 text-right text-xs text-gray-500">
+                                {line.name ? (
+                                  <button
+                                    type="button"
+                                    className="max-w-full truncate text-[#FF8132] hover:underline disabled:opacity-40"
+                                    disabled={disabled || !onCreateMissing}
+                                    onClick={() =>
+                                      onCreateMissing?.(listName, field.name, line.name)
+                                    }
+                                  >
+                                    {createLabel}
+                                  </button>
+                                ) : (
+                                  'Needs pricing'
+                                )}
                               </span>
                             </>
                           );
-                        }}
-                      </Form.Item>
-                      <div className="flex items-center justify-end gap-3 whitespace-nowrap">
-                        <button
-                          type="button"
-                          className="text-xs text-gray-500 hover:text-gray-800 disabled:opacity-40"
-                          disabled={disabled}
-                          onClick={() => onMove(listName, moveTo, field.name)}
-                        >
-                          {moveLabel}
-                        </button>
-                        <button
-                          type="button"
-                          className="text-sm text-red-500 hover:text-red-600 disabled:opacity-40"
-                          disabled={disabled}
-                          onClick={() => remove(field.name)}
-                        >
-                          Remove
-                        </button>
-                      </div>
+                        }
+                        return (
+                          <>
+                            <span className="text-right text-sm tabular-nums text-gray-700">
+                              ${unitCost.toFixed(2)}
+                            </span>
+                            <span className="min-w-0 text-right">
+                              <span className="block text-sm font-medium tabular-nums text-gray-900">
+                                ${total.toFixed(2)}
+                              </span>
+                              {needsReview ? (
+                                <span className="mt-1 inline-block whitespace-nowrap rounded bg-orange-50 px-1.5 py-0.5 text-[11px] font-medium leading-none text-orange-600">
+                                  Review
+                                </span>
+                              ) : null}
+                            </span>
+                          </>
+                        );
+                      }}
+                    </Form.Item>
+                    <div className="flex shrink-0 items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        className="text-xs text-gray-500 hover:text-gray-800 disabled:opacity-40"
+                        disabled={disabled}
+                        onClick={() => onMove(listName, moveTo, field.name)}
+                      >
+                        {moveLabel}
+                      </button>
+                      <button
+                        type="button"
+                        className="text-sm text-red-500 hover:text-red-600 disabled:opacity-40"
+                        disabled={disabled}
+                        onClick={() => remove(field.name)}
+                      >
+                        Remove
+                      </button>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -456,6 +481,11 @@ const FoodCostingPage = () => {
   const [editingIngredient, setEditingIngredient] = useState(null);
   const [ingredientSearch, setIngredientSearch] = useState('');
   const [ingredientCategory, setIngredientCategory] = useState('');
+  const [ingredientTypeFilter, setIngredientTypeFilter] = useState('all');
+  const [packagingModalOpen, setPackagingModalOpen] = useState(false);
+  const [editingPackaging, setEditingPackaging] = useState(null);
+  const [packagingPrefill, setPackagingPrefill] = useState(null);
+  const [menuLineAttach, setMenuLineAttach] = useState(null);
   const [ingredientOrdering, setIngredientOrdering] = useState('name');
   const [draftSellingPrice, setDraftSellingPrice] = useState('0.00');
 
@@ -572,11 +602,13 @@ const FoodCostingPage = () => {
   const ingredientFilterRef = React.useRef({
     search: '',
     category: '',
+    itemType: '',
     ordering: 'name',
   });
   ingredientFilterRef.current = {
     search: ingredientSearch,
     category: ingredientCategory,
+    itemType: ingredientTypeFilter === 'all' ? '' : ingredientTypeFilter,
     ordering: ingredientOrdering,
   };
 
@@ -731,6 +763,7 @@ const FoodCostingPage = () => {
             const ingData = await fetchIngredients({
               search: ingredientFilterRef.current.search,
               category: ingredientFilterRef.current.category,
+              itemType: ingredientFilterRef.current.itemType,
               ordering: ingredientFilterRef.current.ordering,
               page,
               pageSize,
@@ -824,6 +857,7 @@ const FoodCostingPage = () => {
             fetchIngredients({
               search: ingredientFilterRef.current.search,
               category: ingredientFilterRef.current.category,
+              itemType: ingredientFilterRef.current.itemType,
               ordering: ingredientFilterRef.current.ordering,
               page: pg.ingredientPage,
               pageSize: pg.ingredientPageSize,
@@ -926,6 +960,7 @@ const FoodCostingPage = () => {
     activeTab,
     ingredientSearch,
     ingredientCategory,
+    ingredientTypeFilter,
     ingredientOrdering,
   ]);
 
@@ -1094,27 +1129,44 @@ const FoodCostingPage = () => {
     [dashboard, drafts.length, invoices]
   );
 
-  const recipeIngredientSelectOptions = useMemo(() => {
+  const catalogByType = useMemo(() => {
     const source =
       recipeIngredientChoices.length > 0 ? recipeIngredientChoices : ingredients;
+    const food = [];
+    const packaging = [];
+    source.forEach((ing) => {
+      if (ing?.item_type === 'packaging') packaging.push(ing);
+      else food.push(ing);
+    });
+    return { food, packaging };
+  }, [recipeIngredientChoices, ingredients]);
+
+  const buildSelectOptions = useCallback((source, listName) => {
     const options = source.map((ing) => ({
       value: ing.name,
       label: ing.name,
     }));
     const seen = new Set(options.map((opt) => String(opt.value).toLowerCase()));
-    const lines = menuForm.getFieldValue('recipe_lines') || [];
+    const lines = menuForm.getFieldValue(listName) || [];
     lines.forEach((line) => {
       const name = String(line?.name || '').trim();
       if (name && !seen.has(name.toLowerCase())) {
         seen.add(name.toLowerCase());
-        options.push({
-          value: name,
-          label: name,
-        });
+        options.push({ value: name, label: name });
       }
     });
     return options;
-  }, [recipeIngredientChoices, ingredients, menuModalOpen, menuForm]);
+  }, [menuForm]);
+
+  const recipeIngredientSelectOptions = useMemo(
+    () => buildSelectOptions(catalogByType.food, 'recipe_lines'),
+    [buildSelectOptions, catalogByType.food, menuModalOpen]
+  );
+
+  const recipePackagingSelectOptions = useMemo(
+    () => buildSelectOptions(catalogByType.packaging, 'packaging_lines'),
+    [buildSelectOptions, catalogByType.packaging, menuModalOpen]
+  );
 
   const filteredMenuItems = useMemo(() => {
     if (activeTab === 'menu') return menuItems;
@@ -1543,7 +1595,12 @@ const FoodCostingPage = () => {
           actual_weight: line.actual_weight,
           actual_weight_unit: line.actual_weight_unit || 'lb',
           total_cost: line.total_cost || 0,
-          is_non_food: !!line.is_non_food,
+          item_classification:
+            line.item_classification ||
+            (line.is_non_food ? 'non_food' : 'ingredient'),
+          is_non_food:
+            (line.item_classification || (line.is_non_food ? 'non_food' : 'ingredient')) ===
+            'non_food',
           needs_review: line.needs_review !== false,
         })),
       });
@@ -1582,7 +1639,12 @@ const FoodCostingPage = () => {
           actual_weight: line.actual_weight,
           actual_weight_unit: line.actual_weight_unit || 'lb',
           total_cost: line.total_cost || 0,
-          is_non_food: !!line.is_non_food,
+          item_classification:
+            line.item_classification ||
+            (line.is_non_food ? 'non_food' : 'ingredient'),
+          is_non_food:
+            (line.item_classification || (line.is_non_food ? 'non_food' : 'ingredient')) ===
+            'non_food',
           needs_review: line.needs_review !== false,
         })),
       });
@@ -1649,11 +1711,66 @@ const FoodCostingPage = () => {
     setEditingIngredient(null);
     setIngredientPrefill(null);
     setInvoiceLineAddingIndex(null);
+    setMenuLineAttach(null);
+    setIngredientModalFocus(null);
+    setIngredientModalOpen(true);
+  };
+
+  const openCreatePackaging = (prefill = null, invoiceIndex = null) => {
+    setEditingPackaging(null);
+    setPackagingPrefill(prefill);
+    setInvoiceLineAddingIndex(invoiceIndex);
+    setMenuLineAttach(null);
+    setPackagingModalOpen(true);
+  };
+
+  const attachCatalogItemToMenuLine = (listName, lineIndex, saved) => {
+    if (!saved?.id || listName == null || lineIndex == null) return;
+    const lines = [...(menuForm.getFieldValue(listName) || [])];
+    const current = lines[lineIndex] || {};
+    lines[lineIndex] = {
+      ...current,
+      name: saved.name || current.name || '',
+      ingredient_id: saved.id,
+      unit:
+        saved.standardized_unit ||
+        current.unit ||
+        (listName === 'packaging_lines' ? 'each' : 'oz'),
+    };
+    menuForm.setFieldsValue({ [listName]: lines });
+    setRecipeIngredientChoices((prev) => {
+      const next = Array.isArray(prev) ? [...prev] : [];
+      const idx = next.findIndex((row) => Number(row.id) === Number(saved.id));
+      if (idx >= 0) next[idx] = { ...next[idx], ...saved };
+      else next.push(saved);
+      return next;
+    });
+  };
+
+  const openCreateMissingFromMenu = (listName, lineIndex, name) => {
+    const prefill = { name: String(name || '').trim() };
+    setMenuLineAttach({ listName, lineIndex });
+    setInvoiceLineAddingIndex(null);
+    if (listName === 'packaging_lines') {
+      setEditingPackaging(null);
+      setPackagingPrefill(prefill);
+      setPackagingModalOpen(true);
+      return;
+    }
+    setEditingIngredient(null);
+    setIngredientPrefill(prefill);
     setIngredientModalFocus(null);
     setIngredientModalOpen(true);
   };
 
   const openEditIngredient = (record, focus = null) => {
+    if (record?.item_type === 'packaging') {
+      setEditingPackaging(record);
+      setPackagingPrefill(null);
+      setInvoiceLineAddingIndex(null);
+      setPackagingModalOpen(true);
+      return;
+    }
     setIngredientPrefill(null);
     setInvoiceLineAddingIndex(null);
     setIngredientModalFocus(focus);
@@ -1667,6 +1784,7 @@ const FoodCostingPage = () => {
     setIngredientModalFocus(null);
     setIngredientPrefill(null);
     setInvoiceLineAddingIndex(null);
+    setMenuLineAttach(null);
   };
 
   const attachIngredientToInvoiceLine = (index, ingredient) => {
@@ -1676,15 +1794,22 @@ const FoodCostingPage = () => {
       const next = [...prev];
       const line = next[index];
       if (!line) return prev;
-      next[index] = withMatchedIngredientFields(line, saved, saved.id);
+      const classification =
+        saved.item_type === 'packaging'
+          ? 'packaging'
+          : line.item_classification === 'non_food'
+            ? 'ingredient'
+            : line.item_classification || 'ingredient';
+      next[index] = {
+        ...withMatchedIngredientFields(line, saved, saved.id),
+        item_classification: classification,
+        is_non_food: classification === 'non_food',
+      };
       return next;
     });
   };
 
   const openAddIngredientFromInvoiceLine = (record, index) => {
-    setEditingIngredient(null);
-    setIngredientModalFocus(null);
-    setInvoiceLineAddingIndex(index);
     const vendorId =
       selectedInvoice?.vendor ||
       vendors.find(
@@ -1692,6 +1817,28 @@ const FoodCostingPage = () => {
           String(vendor.name || '').toLowerCase() ===
           String(selectedInvoice?.vendor_name || '').toLowerCase()
       )?.id;
+    const classification =
+      record?.item_classification ||
+      (record?.is_non_food ? 'non_food' : 'ingredient');
+    if (classification === 'packaging') {
+      openCreatePackaging(
+        {
+          name: record?.raw_name || '',
+          vendor: vendorId || undefined,
+          vendor_item_number: record?.vendor_item_number || '',
+          purchase_total_cost:
+            record?.total_cost != null && record.total_cost !== ''
+              ? Number(record.total_cost)
+              : undefined,
+          purchase_unit_label: 'case',
+        },
+        index
+      );
+      return;
+    }
+    setEditingIngredient(null);
+    setIngredientModalFocus(null);
+    setInvoiceLineAddingIndex(index);
     setIngredientPrefill({
       name: record?.raw_name || '',
       vendor: vendorId || undefined,
@@ -1847,8 +1994,21 @@ const FoodCostingPage = () => {
 
   const loadRecipeIngredientChoices = async () => {
     try {
-      const ings = await fetchIngredients({ ordering: 'name', page: 1, pageSize: 500 });
-      setRecipeIngredientChoices(ings.results);
+      const [ings, packs] = await Promise.all([
+        fetchIngredients({
+          ordering: 'name',
+          page: 1,
+          pageSize: 500,
+          itemType: 'ingredient',
+        }),
+        fetchIngredients({
+          ordering: 'name',
+          page: 1,
+          pageSize: 500,
+          itemType: 'packaging',
+        }),
+      ]);
+      setRecipeIngredientChoices([...(ings.results || []), ...(packs.results || [])]);
     } catch {
       setRecipeIngredientChoices(Array.isArray(ingredients) ? ingredients : []);
     }
@@ -2425,6 +2585,18 @@ const FoodCostingPage = () => {
       dataIndex: 'name',
       key: 'name',
       sorter: (a, b) => String(a.name || '').localeCompare(String(b.name || '')),
+    },
+    {
+      title: 'Type',
+      dataIndex: 'item_type',
+      key: 'item_type',
+      width: 140,
+      render: (v) =>
+        v === 'packaging' ? (
+          <Tag color="purple">Packaging</Tag>
+        ) : (
+          <Tag color="green">Ingredient</Tag>
+        ),
     },
     {
       title: 'Category',
@@ -3340,25 +3512,57 @@ const FoodCostingPage = () => {
           },
           {
             key: 'ingredients',
-            label: 'Ingredients',
+            label: 'Ingredients & Packaging',
             children: (
               <Card
                 className="shadow-sm"
                 extra={
-                  <Button
-                    type="primary"
-                    icon={<PlusOutlined />}
-                    className="!bg-[#FF8132] hover:!bg-[#EB5B00] border-none"
-                    onClick={openCreateIngredient}
-                  >
-                    Add ingredient
-                  </Button>
+                  <Space wrap>
+                    <Button
+                      icon={<PlusOutlined />}
+                      className="!border-[#FF8132] !text-[#FF8132]"
+                      onClick={openCreateIngredient}
+                    >
+                      Add Ingredient
+                    </Button>
+                    <Button
+                      type="primary"
+                      icon={<PlusOutlined />}
+                      className="!bg-[#FF8132] hover:!bg-[#EB5B00] border-none"
+                      onClick={() => openCreatePackaging()}
+                    >
+                      Add Packaging
+                    </Button>
+                  </Space>
                 }
               >
                 <div className="mb-4 flex flex-wrap gap-3">
+                  <Space.Compact>
+                    {[
+                      { key: 'all', label: 'All Items' },
+                      { key: 'ingredient', label: 'Ingredients' },
+                      { key: 'packaging', label: 'Packaging & Disposables' },
+                    ].map((opt) => (
+                      <Button
+                        key={opt.key}
+                        type={ingredientTypeFilter === opt.key ? 'primary' : 'default'}
+                        className={
+                          ingredientTypeFilter === opt.key
+                            ? '!bg-[#FF8132] border-none'
+                            : undefined
+                        }
+                        onClick={() => {
+                          setIngredientTypeFilter(opt.key);
+                          setIngredientPage(1);
+                        }}
+                      >
+                        {opt.label}
+                      </Button>
+                    ))}
+                  </Space.Compact>
                   <Input.Search
                     allowClear
-                    placeholder="Search ingredients…"
+                    placeholder="Search items…"
                     className="max-w-xs"
                     value={ingredientSearch}
                     onChange={(e) => setIngredientSearch(e.target.value)}
@@ -3436,20 +3640,73 @@ const FoodCostingPage = () => {
         saveIngredient={persistIngredient}
         onVendorsChanged={() => refresh(['vendors'])}
         onSaved={(result) => {
+          const saved = result?.useExisting || result;
           const lineIndex = invoiceLineAddingIndex;
-          if (result?.useExisting) {
-            attachIngredientToInvoiceLine(lineIndex, result.useExisting);
-            if (lineIndex != null) {
-              closeIngredientModal();
-              refresh(['dashboard', 'menu']);
-              return;
-            }
+          const menuAttach = menuLineAttach;
+          if (result?.useExisting && lineIndex == null && !menuAttach) {
             setEditingIngredient(result.useExisting);
             return;
           }
-          attachIngredientToInvoiceLine(lineIndex, result);
+          if (menuAttach) {
+            attachCatalogItemToMenuLine(
+              menuAttach.listName,
+              menuAttach.lineIndex,
+              { ...saved, item_type: saved?.item_type || 'ingredient' }
+            );
+          } else if (lineIndex != null) {
+            attachIngredientToInvoiceLine(lineIndex, {
+              ...saved,
+              item_type: saved?.item_type || 'ingredient',
+            });
+          }
           closeIngredientModal();
-          refresh(['dashboard', 'menu']);
+          refresh(['dashboard', 'menu', 'ingredients']);
+        }}
+      />
+
+      <PackagingEntryModal
+        open={packagingModalOpen}
+        editingItem={editingPackaging}
+        vendors={vendors}
+        prefill={packagingPrefill}
+        onCancel={() => {
+          setPackagingModalOpen(false);
+          setEditingPackaging(null);
+          setPackagingPrefill(null);
+          setInvoiceLineAddingIndex(null);
+          setMenuLineAttach(null);
+        }}
+        saveIngredient={persistIngredient}
+        onVendorsChanged={() => refresh(['vendors'])}
+        onSaved={(result) => {
+          const lineIndex = invoiceLineAddingIndex;
+          const menuAttach = menuLineAttach;
+          const saved = { ...result, item_type: 'packaging' };
+          if (menuAttach) {
+            attachCatalogItemToMenuLine(
+              menuAttach.listName,
+              menuAttach.lineIndex,
+              saved
+            );
+          } else if (lineIndex != null) {
+            attachIngredientToInvoiceLine(lineIndex, saved);
+            setInvoiceLines((prev) => {
+              const next = [...prev];
+              if (!next[lineIndex]) return prev;
+              next[lineIndex] = {
+                ...next[lineIndex],
+                item_classification: 'packaging',
+                is_non_food: false,
+              };
+              return next;
+            });
+          }
+          setPackagingModalOpen(false);
+          setEditingPackaging(null);
+          setPackagingPrefill(null);
+          setInvoiceLineAddingIndex(null);
+          setMenuLineAttach(null);
+          refresh(['dashboard', 'menu', 'ingredients']);
         }}
       />
 
@@ -3459,12 +3716,29 @@ const FoodCostingPage = () => {
         open={menuModalOpen}
         onCancel={() => setMenuModalOpen(false)}
         footer={null}
-        width={900}
+        centered
         destroyOnClose
+        width="min(860px, calc(100vw - 32px))"
+        className="menu-item-editor-modal"
         styles={{
+          content: {
+            maxHeight: 'calc(100vh - 24px)',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+            padding: 0,
+          },
+          header: {
+            margin: 0,
+            padding: '16px 20px 12px',
+            flexShrink: 0,
+          },
           body: {
-            maxHeight: 'calc(100vh - 140px)',
+            flex: 1,
+            minHeight: 0,
+            overflowX: 'hidden',
             overflowY: 'auto',
+            padding: '4px 20px 0',
           },
         }}
       >
@@ -3476,6 +3750,7 @@ const FoodCostingPage = () => {
         <Form
           form={menuForm}
           layout="vertical"
+          className="min-w-0"
           onValuesChange={(changed) => {
             if (changed.packaging_lines && !applyingStandardRef.current) {
               packagingTouchedRef.current = true;
@@ -3548,9 +3823,10 @@ const FoodCostingPage = () => {
               moveLabel="Move"
               moveTo="packaging_lines"
               menuForm={menuForm}
-              ingredients={ingredients}
-              recipeIngredientChoices={recipeIngredientChoices}
+              ingredients={catalogByType.food}
+              recipeIngredientChoices={catalogByType.food}
               recipeIngredientSelectOptions={recipeIngredientSelectOptions}
+              onCreateMissing={openCreateMissingFromMenu}
               onMove={(fromList, toList, index) => {
                 const source = [...(menuForm.getFieldValue(fromList) || [])];
                 const line = source[index];
@@ -3593,9 +3869,10 @@ const FoodCostingPage = () => {
                 moveTo="recipe_lines"
                 disabled={noPackagingRequired}
                 menuForm={menuForm}
-                ingredients={ingredients}
-                recipeIngredientChoices={recipeIngredientChoices}
-                recipeIngredientSelectOptions={recipeIngredientSelectOptions}
+                ingredients={catalogByType.packaging}
+                recipeIngredientChoices={catalogByType.packaging}
+                recipeIngredientSelectOptions={recipePackagingSelectOptions}
+                onCreateMissing={openCreateMissingFromMenu}
                 onMove={(fromList, toList, index) => {
                   const source = [...(menuForm.getFieldValue(fromList) || [])];
                   const line = source[index];
@@ -3641,16 +3918,16 @@ const FoodCostingPage = () => {
               const totalLabel =
                 menuEditorTab === 'ingredients' ? 'Ingredients total' : 'Packaging total';
               return (
-                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-4">
-                  <div>
+                <div className="sticky bottom-0 z-[1] -mx-5 mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 bg-white px-5 py-4">
+                  <div className="min-w-0">
                     <p className="m-0 text-sm text-gray-700">
                       {totalLabel}: ${shownCost.toFixed(2)}
                     </p>
                     <p className="m-0 text-xs text-gray-500">
-                      Combined ${ (ingredientCost + packagingCost).toFixed(2) }
+                      Combined ${(ingredientCost + packagingCost).toFixed(2)}
                     </p>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex shrink-0 flex-wrap gap-2">
                     {menuEditorTab === 'ingredients' ? (
                       <>
                         <Button onClick={() => setMenuModalOpen(false)}>Cancel</Button>
@@ -4262,15 +4539,35 @@ const FoodCostingPage = () => {
                         onChange={(val) => {
                           const matched = findIngredientById(val);
                           const next = [...invoiceLines];
-                          next[index] = withMatchedIngredientFields(
+                          let updated = withMatchedIngredientFields(
                             record,
                             matched,
                             val || null
                           );
+                          if (matched?.item_type === 'packaging') {
+                            updated = {
+                              ...updated,
+                              item_classification: 'packaging',
+                              is_non_food: false,
+                            };
+                          } else if (
+                            matched &&
+                            updated.item_classification === 'packaging'
+                          ) {
+                            updated = {
+                              ...updated,
+                              item_classification: 'ingredient',
+                              is_non_food: false,
+                            };
+                          }
+                          next[index] = updated;
                           setInvoiceLines(next);
                         }}
                       />
-                      {!value && !record.is_non_food ? (
+                      {!value &&
+                      (record.item_classification ||
+                        (record.is_non_food ? 'non_food' : 'ingredient')) !==
+                        'non_food' ? (
                         <Button
                           type="link"
                           size="small"
@@ -4278,7 +4575,9 @@ const FoodCostingPage = () => {
                           className="!px-0 !h-auto !text-[#FF8132]"
                           onClick={() => openAddIngredientFromInvoiceLine(record, index)}
                         >
-                          Add ingredient
+                          {(record.item_classification || 'ingredient') === 'packaging'
+                            ? 'Add packaging'
+                            : 'Add ingredient'}
                         </Button>
                       ) : null}
                     </div>
@@ -4371,19 +4670,28 @@ const FoodCostingPage = () => {
                     v != null ? `$${Number(v).toFixed(4)}` : '—',
                 },
                 {
-                  title: 'Non-food',
-                  dataIndex: 'is_non_food',
-                  width: 90,
+                  title: 'Type',
+                  dataIndex: 'item_classification',
+                  width: 150,
                   render: (value, record, index) => (
                     <Select
-                      value={!!value}
+                      className="w-full"
+                      value={
+                        value ||
+                        (record.is_non_food ? 'non_food' : 'ingredient')
+                      }
                       options={[
-                        { value: false, label: 'No' },
-                        { value: true, label: 'Yes' },
+                        { value: 'ingredient', label: 'Ingredient' },
+                        { value: 'packaging', label: 'Packaging' },
+                        { value: 'non_food', label: 'Non-food' },
                       ]}
                       onChange={(val) => {
                         const next = [...invoiceLines];
-                        next[index] = { ...record, is_non_food: val };
+                        next[index] = {
+                          ...record,
+                          item_classification: val,
+                          is_non_food: val === 'non_food',
+                        };
                         setInvoiceLines(next);
                       }}
                     />
@@ -4404,7 +4712,7 @@ const FoodCostingPage = () => {
                 Apply costs to ingredients
               </Button>
               <Button loading={applyingInvoice} onClick={() => handleApplyInvoice(true)}>
-                Apply + create missing ingredients
+                Apply + create missing items
               </Button>
             </Space>
           </div>

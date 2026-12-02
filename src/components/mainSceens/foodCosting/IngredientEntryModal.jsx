@@ -779,6 +779,7 @@ const IngredientEntryModal = ({
       ];
       const payload = {
         ...values,
+        item_type: 'ingredient',
         yield_source: yieldSourceMap[values.yield_choice] || 'unconfirmed',
         yield_percent:
           values.yield_choice === 'all' ? 100 : values.yield_percent || preview?.yieldPercent,
