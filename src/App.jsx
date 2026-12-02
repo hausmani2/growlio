@@ -69,6 +69,9 @@ import PosIntegrationsPage from './components/mainSceens/posIntegrations/PosInte
 import SuperAdminPosIntegrations from './components/superadmin/components/SuperAdminPosIntegrations';
 import FoodCostingPage from './components/mainSceens/foodCosting/FoodCostingPage';
 import DeliveryIntelligencePage from './components/mainSceens/foodCosting/DeliveryIntelligencePage';
+import MyOrganizationOverview from './components/mainSceens/organization/MyOrganizationOverview';
+import ConnectedLocationsPage from './components/mainSceens/organization/ConnectedLocationsPage';
+import SharedFoodCostingPage from './components/mainSceens/organization/SharedFoodCostingPage';
 import FloatingYouTubePlayer from './components/common/FloatingYouTubePlayer';
 import TermsOfService from './components/legal/TermsOfService';
 import PrivacyPolicy from './components/legal/PrivacyPolicy';
@@ -351,6 +354,9 @@ function App() {
           <Route path="/dashboard/pos-integrations" element={<Wrapper showSidebar={true} children={<PosIntegrationsPage />} />} />
           <Route path="/dashboard/food-costing" element={<Wrapper showSidebar={true} children={<FoodCostingPage />} />} />
           <Route path="/dashboard/delivery-intelligence" element={<Wrapper showSidebar={true} children={<DeliveryIntelligencePage />} />} />
+          <Route path="/dashboard/my-organization" element={<Wrapper showSidebar={true} children={<MyOrganizationOverview />} />} />
+          <Route path="/dashboard/my-organization/connected-locations" element={<Wrapper showSidebar={true} children={<ConnectedLocationsPage />} />} />
+          <Route path="/dashboard/my-organization/shared-food-costing" element={<Wrapper showSidebar={true} children={<SharedFoodCostingPage />} />} />
               {/* Profitability Score Routes - Can be accessed before full onboarding */}
         <Route path="/onboarding/profitability" element={<Wrapper showSidebar={true} children={<ProfitabilityScore />} />} />
         <Route path="/onboarding/profitability/form" element={<Wrapper showSidebar={true} children={<ProfitabilityWizard />} />} />
