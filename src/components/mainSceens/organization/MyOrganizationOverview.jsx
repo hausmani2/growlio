@@ -16,7 +16,11 @@ import { useNavigate } from 'react-router-dom';
 import { apiGet } from '../../../utils/axiosInterceptors';
 import useRestaurantRole from '../../../hooks/useRestaurantRole';
 import useStore from '../../../store/store';
-import { canManageOrganization, getActivePlan } from '../../../utils/organizationAccess';
+import {
+  canManageOrganization,
+  getActivePlan,
+  isRestaurantOwnerFromUser,
+} from '../../../utils/organizationAccess';
 
 const UPGRADE_FEATURES = [
   {
@@ -396,6 +400,7 @@ const ProOverview = ({ restaurantId }) => {
 const MyOrganizationOverview = () => {
   const navigate = useNavigate();
   const { restaurantId, isOwner, loading: roleLoading } = useRestaurantRole();
+  const user = useStore((s) => s.user);
   const subscriptionDetails = useStore((s) => s.subscriptionDetails);
   const currentPackage = useStore((s) => s.currentPackage);
   const subscriptionDetailsLoading = useStore((s) => s.subscriptionDetailsLoading);
@@ -403,14 +408,16 @@ const MyOrganizationOverview = () => {
     () => getActivePlan(subscriptionDetails, currentPackage),
     [subscriptionDetails, currentPackage]
   );
-  const canManage = canManageOrganization(isOwner, activePlan);
+  const quickOwner = isRestaurantOwnerFromUser(user, restaurantId);
+  const canManage = canManageOrganization(isOwner || quickOwner, activePlan);
   const [membership, setMembership] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!canManage);
 
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      if (!restaurantId) {
+      // Pro managers skip membership; Overview goes straight to network stats.
+      if (!restaurantId || canManage) {
         setLoading(false);
         return;
       }
@@ -430,9 +437,18 @@ const MyOrganizationOverview = () => {
     return () => {
       cancelled = true;
     };
-  }, [restaurantId]);
+  }, [restaurantId, canManage]);
 
-  if (loading || roleLoading || (subscriptionDetailsLoading && !activePlan)) {
+  if (canManage) {
+    return <ProOverview restaurantId={restaurantId} />;
+  }
+
+  const accessPending =
+    loading ||
+    (roleLoading && !quickOwner && !isOwner) ||
+    (subscriptionDetailsLoading && !activePlan);
+
+  if (accessPending) {
     return (
       <Card className="shadow-sm border border-gray-100">
         <div className="flex min-h-[240px] items-center justify-center">
@@ -440,10 +456,6 @@ const MyOrganizationOverview = () => {
         </div>
       </Card>
     );
-  }
-
-  if (canManage) {
-    return <ProOverview restaurantId={restaurantId} />;
   }
 
   if (membership?.connected) {

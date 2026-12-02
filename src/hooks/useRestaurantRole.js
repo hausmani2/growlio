@@ -14,8 +14,16 @@ const useRestaurantRole = () => {
   const [members, setMembers] = useState([]);
 
   const restaurantId = localStorage.getItem('restaurant_id');
-  const [loading, setLoading] = useState(!!restaurantId);
   const storedRole = user?.restaurant_role || user?.role;
+  const hasCachedRoleHint = Boolean(
+    storedRole ||
+      (Array.isArray(user?.restaurant_memberships) &&
+        user.restaurant_memberships.some(
+          (membership) => String(membership.restaurant_id) === String(restaurantId)
+        ))
+  );
+  // Don't block first paint when role/memberships are already cached from login.
+  const [loading, setLoading] = useState(!!restaurantId && !hasCachedRoleHint);
 
   useEffect(() => {
     let cancelled = false;
@@ -33,7 +41,15 @@ const useRestaurantRole = () => {
       }
 
       try {
-        setLoading(true);
+        const ownerAtAnyLocation = (user?.restaurant_memberships || []).some(
+          (membership) =>
+            String(membership.restaurant_id) === String(restaurantId) &&
+            normalizeRestaurantRole(membership.role) === RESTAURANT_ROLES.OWNER
+        );
+        const alreadyKnown = Boolean(user?.restaurant_role) || ownerAtAnyLocation;
+        // Refresh in background when we already know the role; only spin when unknown.
+        if (!alreadyKnown) setLoading(true);
+
         const store = useStore.getState();
         const aligned = await alignSelectedLocationToRestaurant({
           fetchLocations: store.fetchLocations,
@@ -61,12 +77,6 @@ const useRestaurantRole = () => {
           return sameEmail || sameUserId;
         });
 
-        const ownerAtAnyLocation = (user?.restaurant_memberships || []).some(
-          (membership) =>
-            String(membership.restaurant_id) === String(restaurantId) &&
-            normalizeRestaurantRole(membership.role) === RESTAURANT_ROLES.OWNER
-        );
-
         const resolvedRole = currentMember?.role
           ? normalizeRestaurantRole(currentMember.role)
           : ownerAtAnyLocation
@@ -91,7 +101,7 @@ const useRestaurantRole = () => {
     return () => {
       cancelled = true;
     };
-  }, [restaurantId, selectedLocationId, setUser, user?.email, user?.id, user?.role]);
+  }, [restaurantId, selectedLocationId, setUser, user?.email, user?.id, user?.role, user?.restaurant_role, user?.restaurant_memberships]);
 
   const permissions = useMemo(() => getRolePermissions(storedRole), [storedRole]);
 
