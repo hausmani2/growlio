@@ -112,6 +112,10 @@ const SalesDataModal = ({
   // Track the last week start date to detect week changes
   const lastWeekStartDateRef = useRef(null);
 
+  // Once the form is built for a week, do not rebuild it when goals/summary
+  // async fetches finish — that was wiping Budgeted Sales while typing.
+  const formInitializedWeekRef = useRef(null);
+
   // Function to check if a day is OPEN based on restaurant goals
   // IMPORTANT: restaurant_days from API contains OPEN days (not closed days)
   // If restaurant_days is empty [], it means ALL days are CLOSED
@@ -351,11 +355,10 @@ const SalesDataModal = ({
   useEffect(() => {
     if (visible && selectedWeekData) {
       console.log('[SalesDataModal] Modal visible, selectedWeekData', { weekNumber: selectedWeekData.weekNumber, startDate: selectedWeekData.startDate });
-      // Reset the fetched flag when modal opens with new week data
-      avgHourlyRateFetchedRef.current = false;
 
       // Check week status first
       const weekStartDate = selectedWeekData.startDate;
+      const weekKey = dayjs(weekStartDate).format('YYYY-MM-DD');
       const status = CalendarHelpers.getWeekStatus(weekStartDate);
       setWeekStatus(status);
 
@@ -363,8 +366,15 @@ const SalesDataModal = ({
       // This ensures the warning modal shows for future/past weeks even when editing
       if (lastWeekStartDateRef.current !== weekStartDate) {
         weekInitiallyConfirmedRef.current = false;
+        formInitializedWeekRef.current = null;
+        avgHourlyRateFetchedRef.current = false;
         setWeekConfirmed(false);
         lastWeekStartDateRef.current = weekStartDate;
+      }
+
+      // Already built this week's form — do not wipe typed Budgeted Sales.
+      if (formInitializedWeekRef.current === weekKey) {
+        return;
       }
 
       // If it's not the current week and week hasn't been initially confirmed, show confirmation modal
@@ -400,17 +410,19 @@ const SalesDataModal = ({
       // (This prevents re-initialization during save operations)
       if (weekInitiallyConfirmedRef.current || status.isCurrentWeek) {
         console.log('[SalesDataModal] Starting initializeModal (fetch goals + hourly rate + form)');
+        let cancelled = false;
         // Fetch restaurant goals first (if not already loaded), then average hourly rate, then initialize form data
         const initializeModal = async () => {
           // Always fetch restaurant goals to ensure we have the latest restaurant_days
           // This is important so restaurant_days can be used to set open/closed status for all days
-          const goalsData = await fetchRestaurantGoals();
+          await fetchRestaurantGoals();
           
           // Wait a bit for Zustand state to update if needed
           // The store updates asynchronously, so we need to wait for it
           let attempts = 0;
           const maxAttempts = 30; // 3 seconds max wait (increased from 2 seconds)
           while (attempts < maxAttempts) {
+            if (cancelled) return;
             // Use useStore.getState() to get current state
             const currentState = useStore.getState();
             if (currentState.restaurantGoals && currentState.restaurantGoals.restaurant_days && Array.isArray(currentState.restaurantGoals.restaurant_days)) {
@@ -424,43 +436,62 @@ const SalesDataModal = ({
             console.warn('⚠️ Timeout waiting for restaurant goals state update. Current state:', useStore.getState().restaurantGoals);
             // Even if timeout, try to proceed with whatever state we have
           }
-          
+
+          if (cancelled) return;
           await fetchAverageHourlyRate();
+          if (cancelled) return;
+          // Skip if another path already initialized this week while we were fetching.
+          if (formInitializedWeekRef.current === weekKey) return;
           console.log('[SalesDataModal] Calling initializeFormData after fetch');
           initializeFormData();
           autoApplyLaborRateForNewBudget();
         };
 
         initializeModal();
+        return () => {
+          cancelled = true;
+        };
       }
     }
-  }, [visible, selectedWeekData, dashboardSummaryData]);
+    // Intentionally omit dashboardSummaryData / restaurantGoals — those used to
+    // re-run this effect and reset Budgeted Sales mid-typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, selectedWeekData]);
 
-  // Separate effect for when restaurant goals change (only reinitialize form data, don't fetch API again)
+  // When goals/summary arrive later, only patch labor rate — never rebuild daily rows.
   useEffect(() => {
-    if (visible && selectedWeekData && restaurantGoals) {
-      // Only reinitialize form data if we already have the average hourly rate
-      const canInit = avgHourlyRateFetchedRef.current || dashboardSummaryData?.average_hourly_rate;
-      console.log('[SalesDataModal] Effect (restaurantGoals): visible, canInit=', canInit, { avgHourlyRateFetched: avgHourlyRateFetchedRef.current, hasRate: !!dashboardSummaryData?.average_hourly_rate });
-      if (canInit) {
-        initializeFormData();
-      }
+    if (!visible || !selectedWeekData || !restaurantGoals) return;
 
-      const hasExistingData = selectedWeekData.dailyData && selectedWeekData.dailyData.length > 0;
+    const hasExistingData = selectedWeekData.dailyData && selectedWeekData.dailyData.length > 0;
 
-      if (restaurantGoals.forward_previous_week_rate === true) {
-        setLaborRateConfirmed(true);
-        setShowLaborRateInput(false);
-        setShowLaborRateConfirmationModal(false);
-        setShowPopupDelay(false);
-      } else if (hasExistingData) {
-        setLaborRateConfirmed(true);
-        setShowLaborRateInput(false);
-        setShowLaborRateConfirmationModal(false);
-        setShowPopupDelay(false);
-      }
+    if (restaurantGoals.forward_previous_week_rate === true) {
+      setLaborRateConfirmed(true);
+      setShowLaborRateInput(false);
+      setShowLaborRateConfirmationModal(false);
+      setShowPopupDelay(false);
+    } else if (hasExistingData) {
+      setLaborRateConfirmed(true);
+      setShowLaborRateInput(false);
+      setShowLaborRateConfirmationModal(false);
+      setShowPopupDelay(false);
     }
-  }, [restaurantGoals, visible, selectedWeekData, dashboardSummaryData, laborRateConfirmed]);
+
+    const rateFromApi = parseFloat(dashboardSummaryData?.average_hourly_rate) || 0;
+    const rateFromGoals = parseFloat(restaurantGoals?.avg_hourly_rate) || 0;
+    const rateToUse = rateFromApi > 0 ? rateFromApi : rateFromGoals;
+    if (rateToUse > 0) {
+      setFormData((prev) => {
+        if (parseFloat(prev.weeklyTotals?.average_hourly_rate) > 0) return prev;
+        return {
+          ...prev,
+          weeklyTotals: {
+            ...prev.weeklyTotals,
+            average_hourly_rate: rateToUse,
+          },
+        };
+      });
+    }
+  }, [restaurantGoals, visible, selectedWeekData, dashboardSummaryData]);
 
   // Cleanup timeouts and reset refs when component unmounts or modal closes
   useEffect(() => {
@@ -479,6 +510,7 @@ const SalesDataModal = ({
     if (!visible) {
       avgHourlyRateFetchingRef.current = false;
       avgHourlyRateFetchedRef.current = false;
+      formInitializedWeekRef.current = null;
       setShowEditWeeklyRateWarningModal(false);
       setSelectedLaborRateChoice(null);
       setPreviousWeekHasBudget(false);
@@ -502,6 +534,12 @@ const SalesDataModal = ({
     if (!selectedWeekData?.startDate) {
       console.error('[SalesDataModal] selectedWeekData.startDate is missing:', selectedWeekData);
       message.error('Week data is missing. Please try again.');
+      return;
+    }
+
+    const weekKey = dayjs(selectedWeekData.startDate).format('YYYY-MM-DD');
+    if (formInitializedWeekRef.current === weekKey) {
+      console.log('[SalesDataModal] Skipping initializeFormData; form already initialized for', weekKey);
       return;
     }
 
@@ -602,6 +640,7 @@ const SalesDataModal = ({
         actualSalesInStore: d.actualSalesInStore
       }))
     });
+    formInitializedWeekRef.current = weekKey;
     setFormData({
       weeklyTotals: initialWeeklyTotals,
       dailyData: dailyData
@@ -731,55 +770,41 @@ const SalesDataModal = ({
 
   // Handle daily data changes without immediate popups
   const handleDailyDataChange = (dayIndex, field, value) => {
-    const newDailyData = [...formData.dailyData];
-    const currentDay = newDailyData[dayIndex];
+    setFormData((prev) => {
+      const newDailyData = [...(prev.dailyData || [])];
+      const currentDay = newDailyData[dayIndex];
+      if (!currentDay) return prev;
 
-    if (field === 'restaurant_open' && (value === 0 || value === false) && isDayCurrentlyOpen(currentDay)) {
-      if (dayHasExistingOperatingData(currentDay, dashboardData)) {
-        showCannotCloseDayWithDataModal();
-        return;
+      if (field === 'restaurant_open' && (value === 0 || value === false) && isDayCurrentlyOpen(currentDay)) {
+        if (dayHasExistingOperatingData(currentDay, dashboardData)) {
+          showCannotCloseDayWithDataModal();
+          return prev;
+        }
       }
-    }
 
-    // When toggling day to closed, set all that day's input values to zero
-    if (field === 'restaurant_open' && (value === 0 || value === false)) {
-      console.log('[SalesDataModal] Toggle day to CLOSED, zeroing row', { dayIndex, key: currentDay?.key });
-      newDailyData[dayIndex] = zeroDayValues({ ...currentDay, restaurant_open: 0 });
-      // Keep ref in sync so budgeted sales doesn't show stale value
-      if (currentDay?.key && lastBudgetedSalesValueRef.current) {
-        lastBudgetedSalesValueRef.current[currentDay.key] = 0;
+      // When toggling day to closed, set all that day's input values to zero
+      if (field === 'restaurant_open' && (value === 0 || value === false)) {
+        console.log('[SalesDataModal] Toggle day to CLOSED, zeroing row', { dayIndex, key: currentDay?.key });
+        newDailyData[dayIndex] = zeroDayValues({ ...currentDay, restaurant_open: 0 });
+        if (currentDay?.key && lastBudgetedSalesValueRef.current) {
+          lastBudgetedSalesValueRef.current[currentDay.key] = 0;
+        }
+      } else {
+        newDailyData[dayIndex] = { ...currentDay, [field]: value };
       }
-    } else {
-      newDailyData[dayIndex] = { ...currentDay, [field]: value };
-    }
 
-    setFormData({
-      ...formData,
-      dailyData: newDailyData
+      if (field === 'budgetedSales') {
+        const dayKey = newDailyData[dayIndex]?.key;
+        if (dayKey) {
+          lastBudgetedSalesValueRef.current[dayKey] = value;
+        }
+      }
+
+      return {
+        ...prev,
+        dailyData: newDailyData,
+      };
     });
-
-    // Handle budgeted sales changes with debouncing for console log only
-    if (field === 'budgetedSales') {
-      const changedDay = newDailyData[dayIndex];
-      const dayKey = changedDay.key;
-      const previousValue = lastBudgetedSalesValueRef.current[dayKey] || 0;
-
-      // Clear existing timeout for this day
-      if (budgetedSalesTimeoutRef.current[dayKey]) {
-        clearTimeout(budgetedSalesTimeoutRef.current[dayKey]);
-      }
-
-      // Only show console log if value is greater than 0 and has actually changed significantly
-      if (value > 0 && Math.abs(value - previousValue) >= 1) {
-        // Set timeout to show console log after user stops typing (1 second delay)
-        budgetedSalesTimeoutRef.current[dayKey] = setTimeout(() => {
-
-        }, 1000);
-      }
-
-      // Update the last value for this day
-      lastBudgetedSalesValueRef.current[dayKey] = value;
-    }
   };
 
   // Handle input blur for budgeted sales - show success message only when done editing
@@ -1273,15 +1298,20 @@ const SalesDataModal = ({
 
   // Check if any budgeted sales are entered
   const hasBudgetedSales = () => {
-    return formData.dailyData.some(day => day.budgetedSales && day.budgetedSales > 0);
+    return formData.dailyData.some((day) => parseFloat(day.budgetedSales) > 0);
   };
 
   // Check for open days without budgeted sales
   const checkOpenDaysWithoutBudget = () => {
-    const openDaysWithoutBudget = formData.dailyData.filter(day =>
-      day.restaurant_open === 1 && (!day.budgetedSales || day.budgetedSales === 0)
+    const openDaysWithoutBudget = formData.dailyData.filter(
+      (day) => day.restaurant_open === 1 && !(parseFloat(day.budgetedSales) > 0)
     );
     return openDaysWithoutBudget;
+  };
+
+  const budgetInputValue = (value) => {
+    if (value === 0 || value === '0' || value == null || value === '') return '';
+    return value;
   };
 
   // Check if save button should be disabled
@@ -1681,7 +1711,7 @@ const SalesDataModal = ({
                   fixed: 'left',
                   render: (text, record) => {
                     const isAutoClosed = shouldDayBeClosed(record.dayName);
-                    const needsBudget = record.restaurant_open === 1 && (!record.budgetedSales || record.budgetedSales === 0);
+                    const needsBudget = record.restaurant_open === 1 && !(parseFloat(record.budgetedSales) > 0);
                     return (
                       <div className="min-w-[160px]">
                         <div className="font-medium flex items-center gap-2">
@@ -1743,7 +1773,7 @@ const SalesDataModal = ({
                         type="text"
                         inputMode="decimal"
                         autoComplete="off"
-                        value={value}
+                        value={budgetInputValue(value)}
                         onChange={(e) => handleInputChange(index, 'budgetedSales', sanitizeDecimalInput(e.target.value), record)}
                         onBlur={(e) => handleBudgetedSalesBlur(index, parseFloat(e.target.value) || 0, record)}
                         placeholder="0.00"
@@ -1770,7 +1800,7 @@ const SalesDataModal = ({
                   fixed: 'left',
                   render: (text, record) => {
                     const isAutoClosed = shouldDayBeClosed(record.dayName);
-                    const needsBudget = record.restaurant_open === 1 && (!record.budgetedSales || record.budgetedSales === 0);
+                    const needsBudget = record.restaurant_open === 1 && !(parseFloat(record.budgetedSales) > 0);
                     return (
                       <div className="min-w-[160px]">
                         <div className="font-medium flex items-center gap-2">
@@ -1838,7 +1868,7 @@ const SalesDataModal = ({
                         type="text"
                         inputMode="decimal"
                         autoComplete="off"
-                        value={value}
+                        value={budgetInputValue(value)}
                         onChange={(e) => handleInputChange(index, 'budgetedSales', sanitizeDecimalInput(e.target.value), record)}
                         onBlur={(e) => handleBudgetedSalesBlur(index, parseFloat(e.target.value) || 0, record)}
                         placeholder="0.00"
