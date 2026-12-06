@@ -224,14 +224,16 @@ const FranchiseNetworkTab = () => {
         name: values.name,
         description: values.description || '',
         allowed_mode: values.allowed_mode || 'copy_customize',
+        share_all_locations: true,
+        notify: true,
       });
-      message.success('Food costing package published.');
+      message.success('Food costing shared.');
       setPackageOpen(false);
       packageForm.resetFields();
       loadPackages();
     } catch (err) {
-      const msg = err?.response?.data?.error || err?.response?.data?.detail || 'Publish failed.';
-      message.error(typeof msg === 'string' ? msg : 'Publish failed.');
+      const msg = err?.response?.data?.error || err?.response?.data?.detail || 'Share failed.';
+      message.error(typeof msg === 'string' ? msg : 'Share failed.');
     }
   };
 
@@ -636,31 +638,35 @@ const FranchiseNetworkTab = () => {
       </Modal>
 
       <Modal
-        title="Publish food costing package"
+        title="Share Food Costing"
         open={packageOpen}
         onCancel={() => setPackageOpen(false)}
         footer={null}
         destroyOnClose
       >
-        <Form form={packageForm} layout="vertical" onFinish={handlePublishPackage} initialValues={{ allowed_mode: 'copy_customize' }}>
-          <Form.Item name="name" label="Package name" rules={[{ required: true }]}>
-            <Input />
+        <p className="mb-4 text-sm text-gray-600">
+          Share your ingredients, recipes and menu costing with your connected locations.
+        </p>
+        <Form form={packageForm} layout="vertical" onFinish={handlePublishPackage} initialValues={{ allowed_mode: 'copy_customize', share_with: 'all' }}>
+          <Form.Item name="name" label="Food Costing Name" rules={[{ required: true }]}>
+            <Input placeholder="e.g. Standard Menu – 2026" />
           </Form.Item>
-          <Form.Item name="description" label="Description">
-            <Input.TextArea rows={2} />
+          <Form.Item name="description" label="Description (Optional)">
+            <Input.TextArea rows={2} placeholder="Add a description or instructions for your locations." />
           </Form.Item>
-          <Form.Item name="allowed_mode" label="Franchisee access">
+          <Form.Item name="allowed_mode" label="Location Permissions">
             <Select
               options={[
-                { value: 'copy_customize', label: 'Copy & customize' },
-                { value: 'view_only', label: 'View only' },
+                { value: 'view_only', label: 'View Only' },
+                { value: 'copy_customize', label: 'Copy & Customize' },
+                { value: 'organization_controlled', label: 'Organization Controlled' },
               ]}
             />
           </Form.Item>
           <div className="flex justify-end gap-2">
             <Button onClick={() => setPackageOpen(false)}>Cancel</Button>
             <Button type="primary" htmlType="submit" className="bg-orange-500">
-              Publish
+              Share Food Costing
             </Button>
           </div>
         </Form>

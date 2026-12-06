@@ -6,6 +6,7 @@ import {
   Form,
   Input,
   Modal,
+  Radio,
   Select,
   Space,
   Table,
@@ -27,7 +28,32 @@ import {
   isRestaurantOwnerFromUser,
 } from '../../../utils/organizationAccess';
 
-const { Text } = Typography;
+const { Text, Paragraph } = Typography;
+
+const PERMISSION_OPTIONS = [
+  {
+    value: 'view_only',
+    label: 'View Only',
+    hint: 'Locations can view your shared food costing but cannot copy or change it.',
+  },
+  {
+    value: 'copy_customize',
+    label: 'Copy & Customize',
+    hint: 'Locations can copy your food costing into their own account and customize it to reflect their local costs.',
+  },
+  {
+    value: 'organization_controlled',
+    label: 'Organization Controlled',
+    hint: 'Your organization remains the source of truth. Locations can view the shared food costing but cannot customize it independently.',
+  },
+];
+
+const modeLabel = (mode) =>
+  PERMISSION_OPTIONS.find((opt) => opt.value === mode)?.label ||
+  (mode === 'view_only' ? 'View Only' : mode === 'organization_controlled' ? 'Organization Controlled' : 'Copy & Customize');
+
+const modeHint = (mode) =>
+  PERMISSION_OPTIONS.find((opt) => opt.value === mode)?.hint || '';
 
 const money = (value) => {
   if (value === null || value === undefined || value === '') return '—';
@@ -87,8 +113,8 @@ const PackageViewModal = ({ packageData, open, onClose }) => {
         <p className="mb-4 text-sm text-gray-600">{packageData.description}</p>
       ) : null}
       <div className="mb-4 flex flex-wrap gap-2">
-        <Tag color={packageData?.allowed_mode === 'view_only' ? 'default' : 'blue'}>
-          {packageData?.allowed_mode === 'view_only' ? 'View only' : 'Copy & customize'}
+        <Tag color={packageData?.allowed_mode === 'copy_customize' ? 'blue' : 'default'}>
+          {modeLabel(packageData?.allowed_mode)}
         </Tag>
         <Tag>{ingredients.length} ingredients</Tag>
         <Tag>{houseMades.length} prep recipes</Tag>
@@ -227,6 +253,69 @@ const PackageViewModal = ({ packageData, open, onClose }) => {
   );
 };
 
+const ShareFoodCostingFields = ({ connectedLocations, watchedMode, watchedShareWith }) => (
+  <>
+    <Form.Item
+      name="name"
+      label="Food Costing Name"
+      rules={[{ required: true, message: 'Enter a food costing name' }]}
+    >
+      <Input placeholder="e.g. Standard Menu – 2026" />
+    </Form.Item>
+    <Form.Item name="description" label="Description (Optional)">
+      <Input.TextArea
+        rows={3}
+        placeholder="Add a description or instructions for your locations."
+      />
+    </Form.Item>
+
+    <div className="mb-4 border-t border-gray-100 pt-4">
+      <Text strong className="mb-2 block text-gray-900">
+        Share With
+      </Text>
+      <Form.Item name="share_with" className="mb-2">
+        <Radio.Group className="flex flex-col gap-2">
+          <Radio value="all">All Connected Locations</Radio>
+          <Radio value="selected">Select Specific Locations</Radio>
+        </Radio.Group>
+      </Form.Item>
+      {watchedShareWith === 'selected' ? (
+        <Form.Item
+          name="recipient_link_ids"
+          rules={[
+            {
+              validator: async (_, value) => {
+                if (Array.isArray(value) && value.length > 0) return;
+                throw new Error('Select at least one connected location');
+              },
+            },
+          ]}
+        >
+          <Select
+            mode="multiple"
+            allowClear
+            placeholder="Choose connected locations"
+            options={connectedLocations.map((loc) => ({
+              value: loc.id,
+              label: loc.location_name || loc.email || `Location #${loc.id}`,
+            }))}
+            optionFilterProp="label"
+          />
+        </Form.Item>
+      ) : null}
+    </div>
+
+    <div className="mb-2 border-t border-gray-100 pt-4">
+      <Form.Item name="allowed_mode" label="Location Permissions" className="mb-1">
+        <Select options={PERMISSION_OPTIONS.map(({ value, label }) => ({ value, label }))} />
+      </Form.Item>
+      <Paragraph type="secondary" className="!mb-0 text-sm leading-6">
+        {modeHint(watchedMode)}
+      </Paragraph>
+    </div>
+  </>
+);
+
 const SharedFoodCostingPage = () => {
   const { restaurantId, isOwner, loading: roleLoading } = useRestaurantRole();
   const user = useStore((s) => s.user);
@@ -245,14 +334,33 @@ const SharedFoodCostingPage = () => {
     (roleLoading && !quickOwner && !isOwner);
 
   const [packages, setPackages] = useState([]);
+  const [connectedLocations, setConnectedLocations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [packageOpen, setPackageOpen] = useState(false);
   const [editingPackage, setEditingPackage] = useState(null);
   const [savingPackage, setSavingPackage] = useState(false);
+  const [sharingPackage, setSharingPackage] = useState(false);
   const [membership, setMembership] = useState(null);
   const [viewPayload, setViewPayload] = useState(null);
   const [packageForm] = Form.useForm();
   const [editForm] = Form.useForm();
+  const watchedShareWith = Form.useWatch('share_with', packageForm);
+  const watchedMode = Form.useWatch('allowed_mode', packageForm);
+  const editShareWith = Form.useWatch('share_with', editForm);
+  const editMode = Form.useWatch('allowed_mode', editForm);
+
+  const loadConnectedLocations = useCallback(async () => {
+    if (!restaurantId || !canManage) return;
+    try {
+      const res = await apiGet(
+        `/restaurant_v2/franchise/network/?restaurant_id=${restaurantId}&status=joined`
+      );
+      const rows = Array.isArray(res?.data?.results) ? res.data.results : [];
+      setConnectedLocations(rows.filter((row) => row.status === 'joined'));
+    } catch {
+      setConnectedLocations([]);
+    }
+  }, [restaurantId, canManage]);
 
   const loadFranchisorPackages = useCallback(async () => {
     if (isFranchiseReadOnlyView()) return;
@@ -295,25 +403,50 @@ const SharedFoodCostingPage = () => {
 
   useEffect(() => {
     if (accessPending) return;
-    if (canManage) loadFranchisorPackages();
-    else loadFranchiseePackages();
-  }, [accessPending, canManage, loadFranchisorPackages, loadFranchiseePackages]);
+    if (canManage) {
+      loadFranchisorPackages();
+      loadConnectedLocations();
+    } else {
+      loadFranchiseePackages();
+    }
+  }, [
+    accessPending,
+    canManage,
+    loadFranchisorPackages,
+    loadFranchiseePackages,
+    loadConnectedLocations,
+  ]);
 
   const handlePublishPackage = async (values) => {
+    setSharingPackage(true);
     try {
       await apiPost('/restaurant_v2/franchise/food-costing/packages/publish/', {
         restaurant_id: restaurantId,
         name: values.name,
         description: values.description || '',
         allowed_mode: values.allowed_mode || 'copy_customize',
+        share_with: values.share_with || 'all',
+        share_all_locations: values.share_with !== 'selected',
+        recipient_link_ids:
+          values.share_with === 'selected' ? values.recipient_link_ids || [] : [],
+        notify: true,
       });
-      message.success('Food costing package shared.');
+      message.success('Food costing shared with your connected locations.');
       setPackageOpen(false);
       packageForm.resetFields();
       loadFranchisorPackages();
     } catch (err) {
-      const msg = err?.response?.data?.error || err?.response?.data?.detail || 'Share failed.';
+      const data = err?.response?.data;
+      const msg =
+        data?.name?.[0] ||
+        data?.recipient_link_ids?.[0] ||
+        data?.allowed_mode?.[0] ||
+        data?.error ||
+        data?.detail ||
+        'Share failed.';
       message.error(typeof msg === 'string' ? msg : 'Share failed.');
+    } finally {
+      setSharingPackage(false);
     }
   };
 
@@ -323,7 +456,10 @@ const SharedFoodCostingPage = () => {
       name: row.name,
       description: row.description || '',
       allowed_mode: row.allowed_mode || 'copy_customize',
+      share_with: row.share_all_locations === false ? 'selected' : 'all',
+      recipient_link_ids: Array.isArray(row.recipient_link_ids) ? row.recipient_link_ids : [],
       refresh_payload: true,
+      notify: false,
     });
   };
 
@@ -338,22 +474,61 @@ const SharedFoodCostingPage = () => {
           name: values.name,
           description: values.description || '',
           allowed_mode: values.allowed_mode || 'copy_customize',
+          share_with: values.share_with || 'all',
+          share_all_locations: values.share_with !== 'selected',
+          recipient_link_ids:
+            values.share_with === 'selected' ? values.recipient_link_ids || [] : [],
           refresh_payload: values.refresh_payload !== false,
+          notify: values.notify === true,
         }
       );
       message.success(
         values.refresh_payload !== false
-          ? 'Package updated with your latest food costing.'
-          : 'Package details updated.'
+          ? 'Shared food costing updated with your latest data.'
+          : 'Shared food costing details updated.'
       );
       setEditingPackage(null);
       editForm.resetFields();
       loadFranchisorPackages();
     } catch (err) {
-      const msg = err?.response?.data?.error || err?.response?.data?.detail || 'Update failed.';
+      const data = err?.response?.data;
+      const msg =
+        data?.name?.[0] ||
+        data?.recipient_link_ids?.[0] ||
+        data?.error ||
+        data?.detail ||
+        'Update failed.';
       message.error(typeof msg === 'string' ? msg : 'Update failed.');
     } finally {
       setSavingPackage(false);
+    }
+  };
+
+  const copySharedPackage = async (row, confirmOverwrite = false) => {
+    try {
+      await apiPost(`/restaurant_v2/franchise/food-costing/packages/${row.id}/copy/`, {
+        restaurant_id: restaurantId,
+        location_id: selectedLocationId,
+        confirm_overwrite: confirmOverwrite,
+      });
+      message.success('Food costing copied into your restaurant.');
+      loadFranchiseePackages();
+    } catch (err) {
+      const data = err?.response?.data;
+      if (data?.requires_confirmation && !confirmOverwrite) {
+        Modal.confirm({
+          title: 'Overwrite existing food costing?',
+          content:
+            data?.error ||
+            'This location already has customized food costing. Continue to overwrite matching items?',
+          okText: 'Overwrite & Copy',
+          okButtonProps: { danger: true },
+          onOk: () => copySharedPackage(row, true),
+        });
+        return;
+      }
+      const msg = data?.error || data?.detail || 'Copy failed.';
+      message.error(typeof msg === 'string' ? msg : 'Copy failed.');
     }
   };
 
@@ -381,7 +556,7 @@ const SharedFoodCostingPage = () => {
             <span className="font-medium text-gray-800">
               {membership.franchisor_name || 'your organization'}
             </span>
-            .
+            . No upgrade required.
           </p>
         </div>
         <Table
@@ -404,9 +579,9 @@ const SharedFoodCostingPage = () => {
           columns={[
             { title: 'Name', dataIndex: 'name' },
             {
-              title: 'Mode',
+              title: 'Permissions',
               dataIndex: 'allowed_mode',
-              render: (m) => (m === 'view_only' ? 'View only' : 'Copy & customize'),
+              render: (m, row) => row.permission_label || modeLabel(m),
             },
             {
               title: 'Copied',
@@ -428,32 +603,14 @@ const SharedFoodCostingPage = () => {
                   >
                     View
                   </Button>
-                  {row.allowed_mode !== 'view_only' && !row.already_copied && (
+                  {row.allowed_mode === 'copy_customize' && !row.already_copied && (
                     <Button
                       size="small"
                       type="primary"
                       className="!bg-[#FF8132] border-none"
-                      onClick={async () => {
-                        try {
-                          await apiPost(
-                            `/restaurant_v2/franchise/food-costing/packages/${row.id}/copy/`,
-                            {
-                              restaurant_id: restaurantId,
-                              location_id: selectedLocationId,
-                            }
-                          );
-                          message.success('Package copied into your restaurant.');
-                          loadFranchiseePackages();
-                        } catch (err) {
-                          const msg =
-                            err?.response?.data?.error ||
-                            err?.response?.data?.detail ||
-                            'Copy failed.';
-                          message.error(typeof msg === 'string' ? msg : 'Copy failed.');
-                        }
-                      }}
+                      onClick={() => copySharedPackage(row)}
                     >
-                      Copy & customize
+                      Copy & Customize
                     </Button>
                   )}
                 </Space>
@@ -483,7 +640,14 @@ const SharedFoodCostingPage = () => {
           type="primary"
           icon={<PlusOutlined />}
           className="!bg-[#FF8132] border-none shrink-0"
-          onClick={() => setPackageOpen(true)}
+          onClick={() => {
+            packageForm.setFieldsValue({
+              share_with: 'all',
+              allowed_mode: 'copy_customize',
+              recipient_link_ids: [],
+            });
+            setPackageOpen(true);
+          }}
         >
           Share Food Costing
         </Button>
@@ -507,7 +671,14 @@ const SharedFoodCostingPage = () => {
               <Button
                 type="primary"
                 className="!bg-[#FF8132] border-none"
-                onClick={() => setPackageOpen(true)}
+                onClick={() => {
+                  packageForm.setFieldsValue({
+                    share_with: 'all',
+                    allowed_mode: 'copy_customize',
+                    recipient_link_ids: [],
+                  });
+                  setPackageOpen(true);
+                }}
               >
                 Share Your First Food Costing
               </Button>
@@ -517,9 +688,16 @@ const SharedFoodCostingPage = () => {
         columns={[
           { title: 'Name', dataIndex: 'name' },
           {
-            title: 'Mode',
+            title: 'Permissions',
             dataIndex: 'allowed_mode',
-            render: (m) => (m === 'view_only' ? 'View only' : 'Copy & customize'),
+            render: (m, row) => row.permission_label || modeLabel(m),
+          },
+          {
+            title: 'Shared with',
+            render: (_, row) =>
+              row.share_all_locations
+                ? 'All connected locations'
+                : `${row.recipient_count ?? (row.recipient_link_ids || []).length} location(s)`,
           },
           { title: 'Ingredients', dataIndex: 'ingredient_count' },
           { title: 'Menu items', dataIndex: 'menu_item_count' },
@@ -533,17 +711,17 @@ const SharedFoodCostingPage = () => {
             render: (_, row) => (
               <Space wrap>
                 <Button size="small" onClick={() => openEditPackage(row)}>
-                  Update
+                  Manage
                 </Button>
                 {row.is_active ? (
                   <Popconfirm
-                    title="Deactivate this package?"
+                    title="Deactivate this shared food costing?"
                     onConfirm={async () => {
                       await apiPost(
                         `/restaurant_v2/franchise/food-costing/packages/${row.id}/deactivate/`,
                         { restaurant_id: restaurantId }
                       );
-                      message.success('Package deactivated.');
+                      message.success('Shared food costing deactivated.');
                       loadFranchisorPackages();
                     }}
                   >
@@ -561,41 +739,55 @@ const SharedFoodCostingPage = () => {
       <Modal
         title="Share Food Costing"
         open={packageOpen}
-        onCancel={() => setPackageOpen(false)}
+        onCancel={() => {
+          setPackageOpen(false);
+          packageForm.resetFields();
+        }}
         footer={null}
         destroyOnClose
+        width={560}
       >
+        <p className="mb-4 text-sm text-gray-600">
+          Share your ingredients, recipes and menu costing with your connected locations.
+        </p>
         <Form
           form={packageForm}
           layout="vertical"
           onFinish={handlePublishPackage}
-          initialValues={{ allowed_mode: 'copy_customize' }}
+          initialValues={{
+            allowed_mode: 'copy_customize',
+            share_with: 'all',
+            recipient_link_ids: [],
+          }}
         >
-          <Form.Item name="name" label="Package name" rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="description" label="Description">
-            <Input.TextArea rows={2} />
-          </Form.Item>
-          <Form.Item name="allowed_mode" label="Franchisee access">
-            <Select
-              options={[
-                { value: 'copy_customize', label: 'Copy & customize' },
-                { value: 'view_only', label: 'View only' },
-              ]}
-            />
-          </Form.Item>
-          <div className="flex justify-end gap-2">
-            <Button onClick={() => setPackageOpen(false)}>Cancel</Button>
-            <Button type="primary" htmlType="submit" className="!bg-[#FF8132] border-none">
-              Share
+          <ShareFoodCostingFields
+            connectedLocations={connectedLocations}
+            watchedMode={watchedMode}
+            watchedShareWith={watchedShareWith}
+          />
+          <div className="mt-6 flex justify-end gap-2 border-t border-gray-100 pt-4">
+            <Button
+              onClick={() => {
+                setPackageOpen(false);
+                packageForm.resetFields();
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="primary"
+              htmlType="submit"
+              loading={sharingPackage}
+              className="!bg-[#FF8132] border-none"
+            >
+              Share Food Costing
             </Button>
           </div>
         </Form>
       </Modal>
 
       <Modal
-        title="Update Shared Food Costing"
+        title="Manage Shared Food Costing"
         open={!!editingPackage}
         onCancel={() => {
           setEditingPackage(null);
@@ -603,33 +795,27 @@ const SharedFoodCostingPage = () => {
         }}
         footer={null}
         destroyOnClose
+        width={560}
       >
         <p className="mb-4 text-sm text-gray-600">
-          Update package details and refresh the shared ingredients, recipes, and menu costing from
-          your current Food Costing data.
+          Update recipients, permissions, and refresh the shared ingredients, recipes, and menu
+          costing from your current Food Costing data.
         </p>
         <Form form={editForm} layout="vertical" onFinish={handleUpdatePackage}>
-          <Form.Item name="name" label="Package name" rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="description" label="Description">
-            <Input.TextArea rows={2} />
-          </Form.Item>
-          <Form.Item name="allowed_mode" label="Franchisee access">
-            <Select
-              options={[
-                { value: 'copy_customize', label: 'Copy & customize' },
-                { value: 'view_only', label: 'View only' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item name="refresh_payload" valuePropName="checked">
+          <ShareFoodCostingFields
+            connectedLocations={connectedLocations}
+            watchedMode={editMode}
+            watchedShareWith={editShareWith}
+          />
+          <Form.Item name="refresh_payload" valuePropName="checked" className="mt-4">
             <Checkbox>
-              Refresh package contents from my current Food Costing (ingredients, prep, menu
-              recipes).
+              Refresh contents from my current Food Costing (ingredients, prep, menu recipes).
             </Checkbox>
           </Form.Item>
-          <div className="flex justify-end gap-2">
+          <Form.Item name="notify" valuePropName="checked">
+            <Checkbox>Notify locations about this update</Checkbox>
+          </Form.Item>
+          <div className="flex justify-end gap-2 border-t border-gray-100 pt-4">
             <Button
               onClick={() => {
                 setEditingPackage(null);

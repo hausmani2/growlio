@@ -50,10 +50,11 @@ const FranchiseFoodCostPackagesPanel = ({ restaurantId, locationId }) => {
     <Card className="mb-4 border border-orange-100 bg-orange-50/40">
       <div className="mb-3">
         <Text strong className="text-orange-700">
-          Franchisor food costing packages
+          Shared Food Costing
         </Text>
         <div className="text-sm text-gray-600">
-          View published packages or copy them into this restaurant to customize.
+          View food costing shared by your organization. Copy & customize when permitted — no
+          upgrade required.
         </div>
       </div>
       <Table
@@ -65,9 +66,15 @@ const FranchiseFoodCostPackagesPanel = ({ restaurantId, locationId }) => {
         columns={[
           { title: 'Name', dataIndex: 'name' },
           {
-            title: 'Mode',
+            title: 'Permissions',
             dataIndex: 'allowed_mode',
-            render: (m) => (m === 'view_only' ? 'View only' : 'Copy & customize'),
+            render: (m, row) =>
+              row.permission_label ||
+              (m === 'view_only'
+                ? 'View Only'
+                : m === 'organization_controlled'
+                  ? 'Organization Controlled'
+                  : 'Copy & Customize'),
           },
           {
             title: 'Copied',
@@ -89,32 +96,46 @@ const FranchiseFoodCostPackagesPanel = ({ restaurantId, locationId }) => {
                 >
                   View
                 </Button>
-                {row.allowed_mode !== 'view_only' && !row.already_copied && (
+                {row.allowed_mode === 'copy_customize' && !row.already_copied && (
                   <Button
                     size="small"
                     type="primary"
                     className="bg-orange-500"
                     onClick={async () => {
-                      try {
-                        await apiPost(
-                          `/restaurant_v2/franchise/food-costing/packages/${row.id}/copy/`,
-                          {
-                            restaurant_id: restaurantId,
-                            location_id: locationId,
+                      const doCopy = async (confirmOverwrite = false) => {
+                        try {
+                          await apiPost(
+                            `/restaurant_v2/franchise/food-costing/packages/${row.id}/copy/`,
+                            {
+                              restaurant_id: restaurantId,
+                              location_id: locationId,
+                              confirm_overwrite: confirmOverwrite,
+                            }
+                          );
+                          message.success('Food costing copied into your restaurant.');
+                          load();
+                        } catch (err) {
+                          const data = err?.response?.data;
+                          if (data?.requires_confirmation && !confirmOverwrite) {
+                            Modal.confirm({
+                              title: 'Overwrite existing food costing?',
+                              content:
+                                data?.error ||
+                                'This location already has customized food costing. Continue?',
+                              okText: 'Overwrite & Copy',
+                              okButtonProps: { danger: true },
+                              onOk: () => doCopy(true),
+                            });
+                            return;
                           }
-                        );
-                        message.success('Package copied into your restaurant.');
-                        load();
-                      } catch (err) {
-                        const msg =
-                          err?.response?.data?.error ||
-                          err?.response?.data?.detail ||
-                          'Copy failed.';
-                        message.error(typeof msg === 'string' ? msg : 'Copy failed.');
-                      }
+                          const msg = data?.error || data?.detail || 'Copy failed.';
+                          message.error(typeof msg === 'string' ? msg : 'Copy failed.');
+                        }
+                      };
+                      doCopy();
                     }}
                   >
-                    Copy & customize
+                    Copy & Customize
                   </Button>
                 )}
               </Space>
@@ -123,7 +144,7 @@ const FranchiseFoodCostPackagesPanel = ({ restaurantId, locationId }) => {
         ]}
       />
       <Modal
-        title={viewPayload?.name || 'Package'}
+        title={viewPayload?.name || 'Shared Food Costing'}
         open={!!viewPayload}
         onCancel={() => setViewPayload(null)}
         footer={[
