@@ -207,7 +207,8 @@ export const alignSelectedLocationToRestaurant = async ({
     return { restaurantId: restaurantId || null, locationId: null, locations: [] };
   }
 
-  const locations = (await fetchLocations(restaurantId, true)) || [];
+  // Use cache when restaurant already loaded — forceRefresh only when restaurant changes.
+  const locations = (await fetchLocations(restaurantId, false)) || [];
   const preferred =
     preferredLocationId ||
     (isFranchiseReadOnlyView()

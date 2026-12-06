@@ -139,6 +139,16 @@ const createAuthSlice = (set, get) => {
           ? { ...current, ...userUpdate }
           : current;
 
+      // Skip no-op merges so auth-storage-change does not re-parse user forever.
+      if (current === next) return;
+      if (
+        userUpdate &&
+        typeof userUpdate === 'object' &&
+        Object.keys(userUpdate).every((key) => current[key] === userUpdate[key])
+      ) {
+        return;
+      }
+
       // Persist for cross-tab sync and reloads
       try {
         localStorage.setItem('user', JSON.stringify(next));

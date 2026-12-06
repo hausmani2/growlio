@@ -33,12 +33,22 @@ const createLocationSlice = (set, get) => ({
   locationsRestaurantId: null,
 
   setSelectedLocationId: (locationId) => {
-    if (locationId != null) {
-      localStorage.setItem(STORAGE_KEY, String(locationId));
+    const next = locationId ?? null;
+    const current = get().selectedLocationId;
+    // Same location (string/number) — skip store update to avoid effect loops.
+    if (
+      (next == null && current == null) ||
+      (next != null && current != null && String(next) === String(current))
+    ) {
+      if (next != null) localStorage.setItem(STORAGE_KEY, String(next));
+      return;
+    }
+    if (next != null) {
+      localStorage.setItem(STORAGE_KEY, String(next));
     } else {
       localStorage.removeItem(STORAGE_KEY);
     }
-    set({ selectedLocationId: locationId ?? null });
+    set({ selectedLocationId: next });
   },
 
   /** Drop cached API results so the next fetch uses the new location. */

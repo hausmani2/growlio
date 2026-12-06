@@ -7,6 +7,12 @@ import {
   isFranchiseReadOnlyView,
 } from '../utils/franchiseContext';
 
+/** Shared in-flight / resolved fetch so many hook mounts don't spam the API. */
+const roleFetchCache = new Map();
+
+const cacheKey = (restaurantId, locationId) =>
+  `${restaurantId || ''}:${locationId || ''}`;
+
 const useRestaurantRole = () => {
   const user = useStore((state) => state.user);
   const setUser = useStore((state) => state.setUser);
@@ -41,13 +47,15 @@ const useRestaurantRole = () => {
       }
 
       try {
-        const ownerAtAnyLocation = (user?.restaurant_memberships || []).some(
+        // Read user once from store — do not put user object fields in effect deps
+        // (setUser → auth-storage-change re-parses memberships and would loop forever).
+        const currentUser = useStore.getState().user;
+        const ownerAtAnyLocation = (currentUser?.restaurant_memberships || []).some(
           (membership) =>
             String(membership.restaurant_id) === String(restaurantId) &&
             normalizeRestaurantRole(membership.role) === RESTAURANT_ROLES.OWNER
         );
-        const alreadyKnown = Boolean(user?.restaurant_role) || ownerAtAnyLocation;
-        // Refresh in background when we already know the role; only spin when unknown.
+        const alreadyKnown = Boolean(currentUser?.restaurant_role) || ownerAtAnyLocation;
         if (!alreadyKnown) setLoading(true);
 
         const store = useStore.getState();
@@ -63,17 +71,44 @@ const useRestaurantRole = () => {
           return;
         }
 
-        const response = await apiGet(
-          `/restaurant_v2/members/?restaurant_id=${restaurantId}&location_id=${locationId}`
-        );
-        const memberList = Array.isArray(response.data) ? response.data : response.data?.data || [];
+        const key = cacheKey(restaurantId, locationId);
+        let memberList;
+        const cached = roleFetchCache.get(key);
+        if (cached?.members) {
+          memberList = cached.members;
+        } else if (cached?.promise) {
+          memberList = await cached.promise;
+        } else {
+          const promise = apiGet(
+            `/restaurant_v2/members/?restaurant_id=${restaurantId}&location_id=${locationId}`
+          ).then((response) => {
+            const list = Array.isArray(response.data)
+              ? response.data
+              : response.data?.data || [];
+            roleFetchCache.set(key, { members: list });
+            return list;
+          });
+          roleFetchCache.set(key, { promise });
+          try {
+            memberList = await promise;
+          } catch (err) {
+            roleFetchCache.delete(key);
+            throw err;
+          }
+        }
 
         if (cancelled) return;
         setMembers(memberList);
 
         const currentMember = memberList.find((member) => {
-          const sameEmail = user?.email && member?.email && String(member.email).toLowerCase() === String(user.email).toLowerCase();
-          const sameUserId = user?.id && member?.user_id && String(member.user_id) === String(user.id);
+          const sameEmail =
+            currentUser?.email &&
+            member?.email &&
+            String(member.email).toLowerCase() === String(currentUser.email).toLowerCase();
+          const sameUserId =
+            currentUser?.id &&
+            member?.user_id &&
+            String(member.user_id) === String(currentUser.id);
           return sameEmail || sameUserId;
         });
 
@@ -84,10 +119,18 @@ const useRestaurantRole = () => {
             : null;
 
         if (resolvedRole) {
-          setUser?.({
-            restaurant_role: resolvedRole,
-            role: user?.role || resolvedRole,
-          });
+          const latest = useStore.getState().user;
+          const nextRole = latest?.role || resolvedRole;
+          // Only write when something actually changed — avoids auth-storage-change loops.
+          if (
+            latest?.restaurant_role !== resolvedRole ||
+            (latest?.role == null && nextRole != null)
+          ) {
+            setUser?.({
+              restaurant_role: resolvedRole,
+              role: nextRole,
+            });
+          }
         }
       } catch (error) {
         console.error('Failed to fetch restaurant members for role:', error);
@@ -101,7 +144,8 @@ const useRestaurantRole = () => {
     return () => {
       cancelled = true;
     };
-  }, [restaurantId, selectedLocationId, setUser, user?.email, user?.id, user?.role, user?.restaurant_role, user?.restaurant_memberships]);
+    // Intentionally omit user.* — reading from getState() inside prevents setUser loops.
+  }, [restaurantId, selectedLocationId, setUser]);
 
   const permissions = useMemo(() => getRolePermissions(storedRole), [storedRole]);
 
