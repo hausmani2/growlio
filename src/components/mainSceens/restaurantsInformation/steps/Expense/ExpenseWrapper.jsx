@@ -22,6 +22,8 @@ import {
 } from "../../../../../utils/onboardingUtils";
 import { DEFAULT_EXPENSES } from "../../../../../utils/simulationUtils";
 
+const AUTO_SAVE_DEBOUNCE_MS = 1000;
+
 const ExpenseWrapperContent = () => {
     const location = useLocation();
     const navigate = useNavigate();
@@ -119,6 +121,22 @@ const ExpenseWrapperContent = () => {
     const [apiExpenseData, setApiExpenseData] = useState({ expenses: [] });
     const [lastSavedExpenseRows, setLastSavedExpenseRows] = useState({});
     const [hasInitializedRowBaseline, setHasInitializedRowBaseline] = useState(false);
+    const [isAutoSaving, setIsAutoSaving] = useState(false);
+    const [autosaveStatus, setAutosaveStatus] = useState("idle"); // idle | saving | saved | error
+
+    const expenseDataRef = useRef(expenseData);
+    const lastSavedExpenseRowsRef = useRef(lastSavedExpenseRows);
+    const autosaveTimerRef = useRef(null);
+    const isAutoSavingRef = useRef(false);
+    const autosaveRequestIdRef = useRef(0);
+
+    useEffect(() => {
+        expenseDataRef.current = expenseData;
+    }, [expenseData]);
+
+    useEffect(() => {
+        lastSavedExpenseRowsRef.current = lastSavedExpenseRows;
+    }, [lastSavedExpenseRows]);
 
     // Clear in useLayoutEffect (before child useEffects) so OperatingExpenses init
     // does not seed defaults that this parent then wipes — that race left franchise-only rows.
@@ -132,6 +150,13 @@ const ExpenseWrapperContent = () => {
         setExpenseData(emptyExpenseState);
         setLastSavedExpenseRows({});
         setHasInitializedRowBaseline(false);
+        setIsAutoSaving(false);
+        setAutosaveStatus("idle");
+        isAutoSavingRef.current = false;
+        if (autosaveTimerRef.current) {
+            clearTimeout(autosaveTimerRef.current);
+            autosaveTimerRef.current = null;
+        }
     }, [selectedLocationId, emptyExpenseState]);
 
     const getComparableExpenseRow = useCallback((field) => ({
@@ -154,6 +179,42 @@ const ExpenseWrapperContent = () => {
             return acc;
         }, {});
     }, [getComparableExpenseRow]);
+
+    const buildApiExpenses = useCallback((sourceData) => {
+        return [
+            ...(sourceData?.dynamicFixedFields || []),
+            ...(sourceData?.dynamicVariableFields || []),
+        ]
+            .filter((field) => field && field.label && field.label.trim() !== "")
+            .map((field) => ({
+                category: field.category || "Other",
+                name: field.label,
+                amount: parseFloat(field.value || 0),
+                expense_type:
+                    field.expense_type ||
+                    field.fixed_expense_type ||
+                    field.variable_expense_type ||
+                    "monthly",
+                is_value_type:
+                    field.is_value_type !== undefined ? field.is_value_type : true,
+                is_active: field.is_active !== undefined ? field.is_active : true,
+            }));
+    }, []);
+
+    const isExpenseSnapshotDirty = useCallback((sourceData, savedSnapshot) => {
+        const currentSnapshot = buildRowSnapshot(sourceData);
+        return JSON.stringify(currentSnapshot) !== JSON.stringify(savedSnapshot || {});
+    }, [buildRowSnapshot]);
+
+    const canAutosaveExpenses = useCallback((expenses) => {
+        if (!Array.isArray(expenses) || expenses.length === 0) return false;
+        return expenses.every((expense) => {
+            if (!expense?.name?.trim()) return false;
+            if (!expense.is_active) return true;
+            const amount = parseFloat(expense.amount);
+            return !Number.isNaN(amount) && amount > 0;
+        });
+    }, []);
 
     const applyExpenseDataFromStore = useCallback(() => {
         if (
@@ -185,9 +246,15 @@ const ExpenseWrapperContent = () => {
             return;
         }
 
-        const dynamicExpenses = allCosts.map((cost, index) => ({
+        const dynamicExpenses = allCosts.map((cost, index) => {
+            const category = cost.category || "Other";
+            const rawName = cost.name || "";
+            const isJanitorialSupplies =
+                String(category).trim().toLowerCase().includes("janitor") &&
+                String(rawName).trim().toLowerCase() === "supplies";
+            return {
             id: cost.id || `loc-${selectedLocationId}-${index}`,
-            label: cost.name,
+            label: isJanitorialSupplies ? "Janitorial Supplies" : rawName,
             value: cost.amount != null ? String(cost.amount) : "0",
             key: `dynamic_expense_${cost.id || selectedLocationId}_${index}`,
             expense_type:
@@ -197,8 +264,9 @@ const ExpenseWrapperContent = () => {
                 "monthly",
             is_active: cost.is_active !== undefined ? cost.is_active : true,
             is_value_type: cost.is_value_type !== undefined ? cost.is_value_type : true,
-            category: cost.category || "Other",
-        }));
+            category,
+        };
+        });
 
         const WEEKS_PER_MONTH = 4.33;
         const totalExpense = dynamicExpenses.reduce((sum, field) => {
@@ -398,11 +466,18 @@ const ExpenseWrapperContent = () => {
         return errors;
     };
 
-    const proceedWithSave = async (expensesOverride = null, options = {}) => {
-        const { successMessage, rowSnapshotSource } = options;
+    const proceedWithSave = useCallback(async (expensesOverride = null, options = {}) => {
+        const {
+            successMessage,
+            rowSnapshotSource,
+            silent = false,
+            skipNavigation = false,
+        } = options;
         try {
             const expensesToSave =
-                expensesOverride != null ? expensesOverride : apiExpenseData.expenses;
+                expensesOverride != null
+                    ? expensesOverride
+                    : buildApiExpenses(expenseDataRef.current);
 
             // Prepare data for API
             const stepData = {
@@ -410,18 +485,28 @@ const ExpenseWrapperContent = () => {
             };
 
             // Call API through Zustand store with success callback
-            const result = await submitStepData("Expense", stepData, async (responseData) => {
+            const result = await submitStepData(
+                "Expense",
+                stepData,
+                async (responseData) => {
                 // Success callback - handle navigation based on mode
 
                 // Clear all validation errors on successful save
                 clearAllErrors();
                 setLastSavedExpenseRows(
-                    buildRowSnapshot(rowSnapshotSource || expenseData)
+                    buildRowSnapshot(rowSnapshotSource || expenseDataRef.current)
                 );
                 setHasInitializedRowBaseline(true);
 
                 // Check if restaurant_id was returned and log it
                 if (responseData && responseData.restaurant_id) {
+                }
+
+                if (silent || skipNavigation) {
+                    if (successMessage) {
+                        message.success(successMessage);
+                    }
+                    return;
                 }
 
                 if (isUpdateMode && isOnBoardingCompleted) {
@@ -432,18 +517,35 @@ const ExpenseWrapperContent = () => {
                     message.success(successMessage || "Expense information saved successfully!");
                     navigate('/dashboard/sales-channels');
                 }
-            });
+            },
+            { silent }
+            );
 
             if (!result.success) {
                 console.error("Failed to save expense data:", result.error);
-                message.error("Failed to save expense data. Please try again.");
+                if (!silent) {
+                    message.error("Failed to save expense data. Please try again.");
+                }
+                return false;
             }
 
+            return true;
         } catch (error) {
             console.error("Error saving expense data:", error);
-            message.error("An unexpected error occurred. Please try again.");
+            if (!silent) {
+                message.error("An unexpected error occurred. Please try again.");
+            }
+            return false;
         }
-    };
+    }, [
+        buildApiExpenses,
+        buildRowSnapshot,
+        clearAllErrors,
+        isOnBoardingCompleted,
+        isUpdateMode,
+        navigate,
+        submitStepData,
+    ]);
 
     const handleSetupLater = async () => {
         try {
@@ -536,6 +638,12 @@ const ExpenseWrapperContent = () => {
 
     const handleSave = async () => {
         try {
+            // Flush any pending autosave before a manual save
+            if (autosaveTimerRef.current) {
+                clearTimeout(autosaveTimerRef.current);
+                autosaveTimerRef.current = null;
+            }
+
             // Check if we have any expenses to save
             const hasExpenses = apiExpenseData.expenses && apiExpenseData.expenses.length > 0;
 
@@ -571,6 +679,71 @@ const ExpenseWrapperContent = () => {
             message.error("An unexpected error occurred. Please try again.");
         }
     };
+
+    // Debounced autosave: persist changes without requiring Save
+    useEffect(() => {
+        if (!hasInitializedRowBaseline) return;
+        if (suppressDefaultInit) return;
+        if (loading) return;
+        if (!isExpenseSnapshotDirty(expenseData, lastSavedExpenseRows)) return;
+
+        const expensesToSave = buildApiExpenses(expenseData);
+        if (!canAutosaveExpenses(expensesToSave)) return;
+
+        if (autosaveTimerRef.current) {
+            clearTimeout(autosaveTimerRef.current);
+        }
+
+        autosaveTimerRef.current = setTimeout(async () => {
+            autosaveTimerRef.current = null;
+            if (isAutoSavingRef.current || useStore.getState().onboardingLoading) return;
+
+            const latestData = expenseDataRef.current;
+            const latestSaved = lastSavedExpenseRowsRef.current;
+            if (!isExpenseSnapshotDirty(latestData, latestSaved)) return;
+
+            const latestExpenses = buildApiExpenses(latestData);
+            if (!canAutosaveExpenses(latestExpenses)) return;
+
+            const requestId = ++autosaveRequestIdRef.current;
+            isAutoSavingRef.current = true;
+            setIsAutoSaving(true);
+            setAutosaveStatus("saving");
+
+            const ok = await proceedWithSave(latestExpenses, {
+                silent: true,
+                skipNavigation: true,
+                rowSnapshotSource: latestData,
+            });
+
+            if (autosaveRequestIdRef.current !== requestId) return;
+
+            isAutoSavingRef.current = false;
+            setIsAutoSaving(false);
+            setAutosaveStatus(ok ? "saved" : "error");
+
+            if (!ok) {
+                message.error("Couldn't autosave expenses. Please try Save again.");
+            }
+        }, AUTO_SAVE_DEBOUNCE_MS);
+
+        return () => {
+            if (autosaveTimerRef.current) {
+                clearTimeout(autosaveTimerRef.current);
+                autosaveTimerRef.current = null;
+            }
+        };
+    }, [
+        expenseData,
+        lastSavedExpenseRows,
+        hasInitializedRowBaseline,
+        suppressDefaultInit,
+        loading,
+        buildApiExpenses,
+        canAutosaveExpenses,
+        isExpenseSnapshotDirty,
+        proceedWithSave,
+    ]);
 
     if (isUpdateMode && isLoadingLocationData && !loading) {
         return (
@@ -622,6 +795,8 @@ const ExpenseWrapperContent = () => {
                                 isFranchise={isFranchise}
                                 onInlineSave={handleSave}
                                 loading={loading}
+                                isAutoSaving={isAutoSaving}
+                                autosaveStatus={autosaveStatus}
                                 lastSavedExpenseRows={lastSavedExpenseRows}
                                 showSetupLater={showSetupLater}
                                 onSetupLater={handleSetupLater}
@@ -797,6 +972,8 @@ const ExpenseWrapperContent = () => {
                     isFranchise={isFranchise}
                     onInlineSave={handleSave}
                     loading={loading}
+                    isAutoSaving={isAutoSaving}
+                    autosaveStatus={autosaveStatus}
                     lastSavedExpenseRows={lastSavedExpenseRows}
                     showSetupLater={showSetupLater}
                     onSetupLater={handleSetupLater}

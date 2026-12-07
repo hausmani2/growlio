@@ -3,53 +3,49 @@ import useTooltips from '../../../../../utils/useTooltips';
 import TooltipIcon from '../../../../common/TooltipIcon';
 import PlaceSearchInput from '../../../../common/PlaceSearchInput';
 import { US_STATES, CANADA_PROVINCES, COUNTRY_OPTIONS } from './constants';
-import { parseAddressComponents, mapCountryCodeToFormValue, mapFormValueToCountryCode } from '../../../../../utils/parseAddressComponents';
+import {
+    parsePlaceAddress,
+    mapCountryCodeToFormValue,
+    mapFormValueToCountryCode,
+} from '../../../../../utils/parseAddressComponents';
 
-const AddressInformation = ({ data, updateData, errors = {}, title = 'Location Address 1' }) => {
+const AddressInformation = ({
+    data,
+    updateData,
+    updateMany,
+    errors = {},
+    title = 'Location Address 1',
+}) => {
     const tooltips = useTooltips('onboarding-basic');
     
     // Get Google Maps API key from environment variables
     const GOOGLE_MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 
-    // Handle address selection from Google Places
+    // Handle address selection from Google Places — split into Address 1 / City / State / Zip.
     const handleAddressSelect = (formattedAddress, latitude, longitude, details) => {
-        // Update address1 with formatted address
-        updateData('address1', formattedAddress);
-        
-        // Update latitude and longitude if available
-        if (latitude !== null && longitude !== null) {
-            updateData('latitude', latitude);
-            updateData('longitude', longitude);
-        } else {
+        const parsed = parsePlaceAddress(details, formattedAddress);
+        const countryFormValue = parsed.country
+            ? mapCountryCodeToFormValue(parsed.country)
+            : '';
+
+        const patch = {
+            address1: parsed.streetAddress || formattedAddress || '',
+            city: parsed.city || '',
+            state: parsed.state || '',
+            zipCode: parsed.zipCode || '',
+        };
+        if (countryFormValue) patch.country = countryFormValue;
+        if (latitude !== null && latitude !== undefined) patch.latitude = latitude;
+        if (longitude !== null && longitude !== undefined) patch.longitude = longitude;
+
+        if (typeof updateMany === 'function') {
+            updateMany(patch);
+            return;
         }
-        
-        // Parse and auto-fill address components if available
-        if (details && details.address_components) {
-            const parsed = parseAddressComponents(details.address_components);
-            
-            // Update city
-            if (parsed.city) {
-                updateData('city', parsed.city);
-            }
-            
-            // Update state/province
-            if (parsed.state) {
-                updateData('state', parsed.state);
-            }
-            
-            // Update zip code
-            if (parsed.zipCode) {
-                updateData('zipCode', parsed.zipCode);
-            }
-            
-            // Update country if it matches our options
-            if (parsed.country) {
-                const countryFormValue = mapCountryCodeToFormValue(parsed.country);
-                if (countryFormValue) {
-                    updateData('country', countryFormValue);
-                }
-            }
-        }
+
+        Object.entries(patch).forEach(([field, value]) => {
+            updateData(field, value);
+        });
     };
     
     // Get country restriction for Google Places API

@@ -73,9 +73,27 @@ const normalizeRequiredExpenseField = (field) => {
   };
 };
 
+const isJanitorialSuppliesExpense = (expense) => {
+  const category = String(expense?.category || "").trim().toLowerCase();
+  const name = String(expense?.name || expense?.label || "").trim().toLowerCase();
+  return (
+    (category === "janitoral expenses" || category === "janitorial expenses") &&
+    name === "supplies"
+  );
+};
+
+const normalizeJanitorialSuppliesLabel = (label, category) => {
+  if (
+    isJanitorialSuppliesExpense({ name: label, label, category })
+  ) {
+    return "Janitorial Supplies";
+  }
+  return label;
+};
+
 const convertDefaultExpenseToField = (expense, index = 0) => ({
   id: Date.now() + index + Math.random(),
-  label: expense.name,
+  label: normalizeJanitorialSuppliesLabel(expense.name, expense.category),
   value: expense.amount ? expense.amount.toString() : "0",
   key: `dynamic_expense_${Date.now()}_${index}_${Math.random()}`,
   expense_type: expense.fixed_expense_type === 'MONTHLY' ? 'monthly' : 'weekly',
@@ -107,6 +125,8 @@ const OperatingExpenses = ({
   isFranchise = false,
   onInlineSave,
   loading = false,
+  isAutoSaving = false,
+  autosaveStatus = "idle",
   lastSavedExpenseRows = {},
   showSetupLater = false,
   onSetupLater,
@@ -253,15 +273,16 @@ const OperatingExpenses = ({
     ].filter(f => f && f.id) // Filter out any invalid entries
     .map((f) => {
       const expenseType = f.expense_type || f.fixed_expense_type || f.variable_expense_type || "monthly";
+      const category = f.category || "Other";
       return {
         id: f.id,
-        name: f.label || '',
+        name: normalizeJanitorialSuppliesLabel(f.label || '', category),
         // Keep raw string so mid-entry decimals like "12." are not coerced away.
         amount: f.value === null || f.value === undefined ? '' : String(f.value),
         fixed_expense_type: expenseType.toUpperCase() === "MONTHLY" ? "MONTHLY" : "WEEKLY",
         is_active: f.is_active !== undefined ? f.is_active : true,
         is_value_type: f.is_value_type !== undefined ? f.is_value_type : true, // Default to value type
-        category: f.category || "Other",
+        category,
         __originalField: f, // Keep reference to original field for updates
       };
     });
@@ -473,6 +494,15 @@ const OperatingExpenses = ({
         <div>
           <h3 className="text-xl font-bold text-orange-600">Expenses</h3>
           <p className="text-gray-600 text-sm">Non-negotiable. Always plan for them.</p>
+          <p className="text-xs mt-1 text-gray-500" aria-live="polite">
+            {isAutoSaving || autosaveStatus === "saving"
+              ? "Saving changes…"
+              : autosaveStatus === "saved"
+                ? "All changes saved"
+                : autosaveStatus === "error"
+                  ? "Autosave failed — use Save to retry"
+                  : "Changes save automatically"}
+          </p>
         </div>
         <div className="flex items-center gap-4">
           {showSetupLater && typeof onSetupLater === "function" && (
@@ -528,9 +558,24 @@ const OperatingExpenses = ({
               );
 
               let hasMarkedFallbackFirstExpense = false;
-              return Object.entries(expensesByCategory).map(([category, categoryExpenses]) => (
+              return Object.entries(expensesByCategory).map(([category, categoryExpenses]) => {
+              const isLaborCategory =
+                String(category || "").trim().toLowerCase() === "labor";
+              const categoryTitle = isLaborCategory
+                ? "Payroll Taxes & Owner Compensation"
+                : category;
+              return (
               <div key={category} className="bg-white border border-gray-200 rounded-lg p-4">
-                <h3 className="text-lg font-semibold text-gray-800 mb-4">{category}</h3>
+                <h3 className={`text-lg font-semibold text-gray-800 ${isLaborCategory ? "mb-2" : "mb-4"}`}>
+                  {categoryTitle}
+                </h3>
+                {isLaborCategory ? (
+                  <p className="mb-4 text-sm leading-6 text-gray-600">
+                    Enter payroll taxes and owner compensation here. You&apos;ll enter employee wages,
+                    salaries, and hourly rates in the Labor Information step later in this setup. Do
+                    not enter staff pay in both sections.
+                  </p>
+                ) : null}
                 <div className="space-y-3">
                   {categoryExpenses.map((expense) => {
                     const isRent = String(expense?.name || '').trim().toLowerCase() === 'rent';
@@ -544,7 +589,8 @@ const OperatingExpenses = ({
                         expense={expense}
                         isFirstExpense={isGuidanceTarget}
                         isDirty={isExpenseDirty(expense)}
-                        isSaving={loading}
+                        isSaving={loading || isAutoSaving}
+                        autosaveStatus={autosaveStatus}
                         onToggleActive={() => toggleExpenseActive(expense)}
                         onToggleValueType={(checked) => toggleValueType(expense, checked)}
                         onToggleExpenseType={() => toggleExpenseType(expense)}
@@ -557,7 +603,8 @@ const OperatingExpenses = ({
                   })}
                 </div>
               </div>
-              ));
+              );
+              });
             })()
           ) : (
             <div className="text-center py-8 text-gray-500">
@@ -617,11 +664,13 @@ const OperatingExpenses = ({
             />
           </div>
 
-          <div className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-            <span className="text-sm font-medium text-gray-700">Value Type</span>
-            <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between gap-3 p-3 bg-gray-50 rounded-lg">
+            <span className="text-sm font-medium text-gray-700">
+              How is this expense calculated?
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
               <span className={`text-sm ${!modalForm.is_value_type ? "font-semibold" : "text-gray-500"}`}>
-                Percentage
+                % of sales
               </span>
               <Switch
                 checked={modalForm.is_value_type}
@@ -635,7 +684,7 @@ const OperatingExpenses = ({
                 style={getBlueSwitchStyle(!!modalForm.is_value_type, false)}
               />
               <span className={`text-sm ${modalForm.is_value_type ? "font-semibold" : "text-gray-500"}`}>
-                Value
+                Fixed $ amount
               </span>
             </div>
           </div>
@@ -714,6 +763,7 @@ const ExpenseRow = ({
   isFirstExpense = false,
   isDirty = false,
   isSaving = false,
+  autosaveStatus = "idle",
   onToggleActive, 
   onToggleValueType, 
   onToggleExpenseType, 
@@ -771,10 +821,23 @@ const ExpenseRow = ({
             icon={<SaveOutlined />}
             onClick={onSave}
             size="small"
-            disabled={!isDirty || isSaving}
-            className={!isDirty || isSaving ? "" : "!text-orange-600 hover:!text-orange-700"}
+            disabled={isSaving || (!isDirty && autosaveStatus !== "error")}
+            className={
+              isDirty || autosaveStatus === "error"
+                ? "!text-orange-600 hover:!text-orange-700"
+                : "!text-gray-400"
+            }
+            title={
+              isSaving
+                ? "Saving…"
+                : isDirty
+                  ? "Save now (also autosaves)"
+                  : autosaveStatus === "error"
+                    ? "Retry save"
+                    : "Saved"
+            }
           >
-            {isSaving ? "Saving..." : "Save"}
+            {isSaving ? "Saving..." : isDirty ? "Save" : autosaveStatus === "error" ? "Retry" : "Saved"}
           </Button>
           {!isProtectedFranchiseFee && (
             <Button

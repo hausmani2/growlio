@@ -3,6 +3,8 @@ import { Select, Modal } from "antd";
 import PrimaryButton from "../../../../buttons/Buttons";
 import ToggleSwitch from "../../../../buttons/ToggleSwitch";
 
+const DEFAULT_PROVIDER_FEE = "25";
+
 const ThirdPartyDelivery = ({ data, updateData, errors = {} }) => {
   // Create percentage options from 1 to 50
   const percentageOptions = Array.from({ length: 50 }, (_, index) => {
@@ -43,7 +45,7 @@ const ThirdPartyDelivery = ({ data, updateData, errors = {} }) => {
     const newProvider = {
       id: Date.now() + Math.random(),
       providerName: "",
-      providerFee: "",
+      providerFee: DEFAULT_PROVIDER_FEE,
     };
     updateData("providers", [...currentProviders, newProvider]);
   };
@@ -91,9 +93,13 @@ const ThirdPartyDelivery = ({ data, updateData, errors = {} }) => {
       // Off → clear all providers
       updateData("providers", []);
     } else if ((data?.providers || []).length === 0) {
-      // On → start with one empty provider row to prompt the user
+      // On → start with one provider row (fee defaults to 25%)
       updateData("providers", [
-        { id: Date.now() + Math.random(), providerName: "", providerFee: "" },
+        {
+          id: Date.now() + Math.random(),
+          providerName: "",
+          providerFee: DEFAULT_PROVIDER_FEE,
+        },
       ]);
     }
   };

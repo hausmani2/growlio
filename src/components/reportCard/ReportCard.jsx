@@ -327,7 +327,10 @@ const ReportCard = ({
     operatingExpenses: { value: 8, amount: 3000, deltaPct: -1 },
   },
   summary = { sales: 40000, profit: 6000 },
+  dateRange: controlledDateRange = null,
+  quickSelectLabel: controlledQuickSelectLabel = null,
   onDateRangeChange,
+  onQuickSelectLabelChange,
   loading = false,
   gradeDetails = null,
   showNextSteps = false,
@@ -391,12 +394,41 @@ const ReportCard = ({
     () => formatMarginPct(summary?.sales, summary?.profit),
     [summary?.sales, summary?.profit]
   );
-  // Default to current week (client: Report Card should always open here)
-  const [dateRange, setDateRange] = useState([
-    dayjs().startOf('week'),
-    dayjs().endOf('week'),
-  ]);
-  const [quickSelectLabel, setQuickSelectLabel] = useState('Current Week');
+  // Prefer parent-controlled range (Report Card page owns fetches). Free-score
+  // mode defaults to last month because that is where signup data is seeded.
+  const [internalDateRange, setInternalDateRange] = useState(() =>
+    freeScoreMode
+      ? [
+          dayjs().subtract(1, 'month').startOf('month'),
+          dayjs().subtract(1, 'month').endOf('month'),
+        ]
+      : [dayjs().startOf('week'), dayjs().endOf('week')]
+  );
+  const [internalQuickSelectLabel, setInternalQuickSelectLabel] = useState(
+    freeScoreMode ? 'Last Month' : 'Current Week'
+  );
+  const dateRange = controlledDateRange || internalDateRange;
+  const quickSelectLabel = controlledQuickSelectLabel ?? internalQuickSelectLabel;
+
+  const setDateRange = (dates) => {
+    if (!controlledDateRange) setInternalDateRange(dates);
+    onDateRangeChange?.(dates);
+  };
+  const setQuickSelectLabel = (label) => {
+    if (controlledQuickSelectLabel == null) setInternalQuickSelectLabel(label);
+    onQuickSelectLabelChange?.(label);
+  };
+
+  // Keep local picker in sync when parent falls back (e.g. Current Week → Last Month)
+  useEffect(() => {
+    if (!controlledDateRange?.[0] || !controlledDateRange?.[1]) return;
+    setInternalDateRange(controlledDateRange);
+  }, [controlledDateRange]);
+
+  useEffect(() => {
+    if (controlledQuickSelectLabel == null) return;
+    setInternalQuickSelectLabel(controlledQuickSelectLabel);
+  }, [controlledQuickSelectLabel]);
 
   // Format date label based on selected range
   const formattedDateLabel = useMemo(() => {
@@ -443,10 +475,6 @@ const ReportCard = ({
         setQuickSelectLabel('Last Year');
       } else {
         setQuickSelectLabel('Custom');
-      }
-      
-      if (onDateRangeChange) {
-        onDateRangeChange(dates);
       }
     }
   };
@@ -687,7 +715,10 @@ const ReportCard = ({
         {/* Right: Cost gauges */}
         <div className="flex flex-col gap-3">
           <h3 className="text-base sm:text-lg font-bold text-gray-900 m-0 text-center xl:text-left">
-            Your Costs vs. Targets
+            Your Costs vs. Targets{" "}
+            <span className="text-sm sm:text-base font-medium text-orange-600">
+              (as a percentage of sales)
+            </span>
           </h3>
           <div className="flex flex-wrap items-stretch justify-center xl:justify-start gap-2 sm:gap-3">
             <MiniGauge

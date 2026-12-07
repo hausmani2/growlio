@@ -115,37 +115,32 @@ const ThirdPartyDeliveryWrapperContent = () => {
       const data = thirdPartyInfoData.data;
       let processedProviders = [];
       
+      const normalizeProviderFee = (rawFee) => {
+        const DEFAULT_PROVIDER_FEE = "25";
+        let providerFee = rawFee || "";
+        if (providerFee && !isNaN(providerFee)) {
+          // Handle decimal values like "2.0" by parsing as float first, then converting to int string
+          const feeValue = parseFloat(providerFee);
+          providerFee = isNaN(feeValue) ? "" : Math.round(feeValue).toString();
+        }
+        return providerFee || DEFAULT_PROVIDER_FEE;
+      };
+
       // Handle case where data is directly an array of providers
       if (Array.isArray(data)) {
-        processedProviders = data.map((provider, index) => {
-          let providerFee = provider.provider_fee || provider.providerFee || "";
-          if (providerFee && !isNaN(providerFee)) {
-            // Handle decimal values like "2.0" by parsing as float first, then converting to int string
-            const feeValue = parseFloat(providerFee);
-            providerFee = isNaN(feeValue) ? "" : Math.round(feeValue).toString();
-          }
-          return {
-            id: provider.id || Date.now() + index + Math.random(),
-            providerName: provider.provider_name || provider.providerName || "",
-            providerFee: providerFee,
-          };
-        });
+        processedProviders = data.map((provider, index) => ({
+          id: provider.id || Date.now() + index + Math.random(),
+          providerName: provider.provider_name || provider.providerName || "",
+          providerFee: normalizeProviderFee(provider.provider_fee || provider.providerFee),
+        }));
       } 
       // Handle case where data is an object with providers array (backward compatibility)
       else if (data.providers && Array.isArray(data.providers)) {
-        processedProviders = data.providers.map((provider, index) => {
-          let providerFee = provider.provider_fee || provider.providerFee || "";
-          if (providerFee && !isNaN(providerFee)) {
-            // Handle decimal values like "2.0" by parsing as float first, then converting to int string
-            const feeValue = parseFloat(providerFee);
-            providerFee = isNaN(feeValue) ? "" : Math.round(feeValue).toString();
-          }
-          return {
-            id: provider.id || Date.now() + index + Math.random(),
-            providerName: provider.provider_name || provider.providerName || "",
-            providerFee: providerFee,
-          };
-        });
+        processedProviders = data.providers.map((provider, index) => ({
+          id: provider.id || Date.now() + index + Math.random(),
+          providerName: provider.provider_name || provider.providerName || "",
+          providerFee: normalizeProviderFee(provider.provider_fee || provider.providerFee),
+        }));
       }
 
       const savedProviders = processedProviders.filter(

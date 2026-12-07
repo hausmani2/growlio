@@ -67,18 +67,17 @@ const PlaceSearchInput = ({
     const handleSelectAddress = async (prediction) => {
         setIsFetchingDetails(true);
         setShowSuggestions(false);
-        setInputValue(prediction.description);
-        
-        if (onChange) {
-            onChange(prediction.description);
-        }
+        // Prefer street line in the input while details load — not the full city/state string.
+        const previewStreet =
+            prediction.structured_formatting?.main_text || prediction.description || '';
+        setInputValue(previewStreet);
 
         try {
             const details = await getPlaceDetails(prediction.place_id);
             
             if (onSelect) {
                 onSelect(
-                    details.formatted_address,
+                    details.formatted_address || prediction.description,
                     details.latitude,
                     details.longitude,
                     details
@@ -86,9 +85,15 @@ const PlaceSearchInput = ({
             }
         } catch (err) {
             console.error('Error fetching place details:', err);
-            // Still update the input value even if details fetch fails
+            // Details failed: still ask parent to split from the prediction text.
             if (onSelect) {
-                onSelect(prediction.description, null, null, null);
+                onSelect(prediction.description, null, null, {
+                    formatted_address: prediction.description,
+                    address_components: null,
+                    structured_formatting: prediction.structured_formatting || null,
+                });
+            } else if (onChange) {
+                onChange(prediction.description);
             }
         } finally {
             setIsFetchingDetails(false);

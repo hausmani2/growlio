@@ -282,6 +282,18 @@ const RestaurantWrapperContent = () => {
         clearFieldError(field);
     };
 
+    // Batch address updates (autofill) so city/state/zip are not lost to partial writes.
+    const updateAddressDataMany = (patch = {}) => {
+        setAddressData((prev) => ({
+            ...prev,
+            ...patch,
+        }));
+        Object.entries(patch).forEach(([field, value]) => {
+            syncTempFormField("addressData", field, value);
+            clearFieldError(field);
+        });
+    };
+
     // Function to update address type data
     const updateAddressTypeData = (field, value) => {
         setAddressTypeData(prev => ({
@@ -583,6 +595,7 @@ const RestaurantWrapperContent = () => {
                             <AddressInformation 
                                 data={addressData}
                                 updateData={updateAddressData}
+                                updateMany={updateAddressDataMany}
                                 errors={validationErrors}
                             />
                             <Address2Information 
@@ -662,6 +675,7 @@ const RestaurantWrapperContent = () => {
                 <AddressInformation
                     data={addressData}
                     updateData={updateAddressData}
+                    updateMany={updateAddressDataMany}
                     errors={validationErrors}
                     title={isUpdateMode ? `Location Address — ${activeLocationName}` : 'Location Address 1'}
                 />
@@ -702,6 +716,24 @@ const RestaurantWrapperContent = () => {
                             <AddressInformation
                                 data={loc}
                                 updateData={(field, value) => updateAdditionalLocation(idx, field, value)}
+                                updateMany={(patch) => {
+                                    setAdditionalLocations((prev) => {
+                                        const next = Array.isArray(prev) ? [...prev] : [];
+                                        if (!next[idx]) return prev;
+                                        next[idx] = { ...next[idx], ...patch };
+                                        try {
+                                            const { updateTempFormDataMultiple } = useStore.getState();
+                                            updateTempFormDataMultiple?.(
+                                                'Basic Information',
+                                                'additionalLocations',
+                                                next
+                                            );
+                                        } catch (e) {
+                                            // ignore
+                                        }
+                                        return next;
+                                    });
+                                }}
                                 errors={locErrors}
                                 title={`Location Address ${locationNumber}`}
                             />

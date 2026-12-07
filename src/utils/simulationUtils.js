@@ -197,7 +197,7 @@ export const DEFAULT_EXPENSES = [
   {
     category: 'Janitoral Expenses',
     is_value_type: true,
-    name: 'Supplies',
+    name: 'Janitorial Supplies',
     amount: 200,
     fixed_expense_type: 'MONTHLY',
     is_active: true

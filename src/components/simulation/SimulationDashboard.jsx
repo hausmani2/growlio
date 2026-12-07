@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Select, InputNumber, Button, Card, Table, Tag, message, Modal, Input, Popconfirm, Alert } from 'antd';
-import { CalendarOutlined, CheckCircleOutlined, LoadingOutlined, EditOutlined, DeleteOutlined, DownOutlined, DatabaseOutlined, SaveOutlined } from '@ant-design/icons';
+import { CalendarOutlined, CheckCircleOutlined, LoadingOutlined, EditOutlined, DeleteOutlined, DownOutlined, DatabaseOutlined, SaveOutlined, PlusOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import useStore from '../../store/store';
 import LoadingSpinner from '../layout/LoadingSpinner';
 import { formatCurrency } from '../../utils/formatUtils';
 import useOnboardingStatus from '../../hooks/useOnboardingStatus';
+import { EXPENSE_CATEGORIES } from '../../utils/simulationUtils';
 import SimulatorCashFlow from './SimulatorCashFlow';
 import SimulatorAnnualReport from './SimulatorAnnualReport';
 
@@ -407,6 +408,7 @@ const SimulationDashboard = () => {
   // Expenses: local table state (so edits reflect immediately)
   const [expensesTableData, setExpensesTableData] = useState([]);
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
+  const [expenseModalMode, setExpenseModalMode] = useState('edit'); // 'add' | 'edit'
   const [expenseModalSaving, setExpenseModalSaving] = useState(false);
   const [selectedExpenseId, setSelectedExpenseId] = useState(null);
   const [expenseForm, setExpenseForm] = useState({
@@ -440,14 +442,29 @@ const SimulationDashboard = () => {
 
   const openExpenseEditModal = (record) => {
     const originalAmount = record?.original_amount ?? record?.amount ?? 0;
+    setExpenseModalMode('edit');
     setSelectedExpenseId(record?.id ?? null);
     setExpenseForm({
       category: record?.category || '',
       name: record?.name || '',
       value_type: record?.value_type === 'percentage' ? 'percentage' : 'fixed_value',
-      frequency: 'monthly',
+      frequency: record?.expense_type === 'weekly' || record?.frequency === 'weekly' ? 'weekly' : 'monthly',
       amount: Number(originalAmount) || 0
     });
+    setIsExpenseModalOpen(true);
+  };
+
+  const openExpenseAddModal = () => {
+    setExpenseModalMode('add');
+    setSelectedExpenseId(null);
+    setExpenseForm({
+      category: '',
+      name: '',
+      value_type: 'fixed_value',
+      frequency: 'monthly',
+      amount: 0
+    });
+    setExpensesExpanded(true);
     setIsExpenseModalOpen(true);
   };
 
@@ -455,6 +472,7 @@ const SimulationDashboard = () => {
     if (expenseModalSaving) return;
     setIsExpenseModalOpen(false);
     setSelectedExpenseId(null);
+    setExpenseModalMode('edit');
   };
 
   const buildExpensesStepPayload = (list) => {
@@ -680,33 +698,48 @@ const SimulationDashboard = () => {
     if (!String(expenseForm.name || '').trim()) return message.error('Please enter a name.');
     if ((Number(expenseForm.amount) || 0) <= 0) return message.error('Please enter a valid amount.');
 
-    const nextList = expensesTableData.map((exp) => {
-      if (exp.id !== selectedExpenseId) return exp;
-      return {
-        ...exp,
-        category: expenseForm.category,
-        name: String(expenseForm.name).trim(),
-        value_type: expenseForm.value_type,
-        // Persist original_amount so the user-edited amount is used for calculations on backend
-        original_amount: Number(expenseForm.amount) || 0,
-        // Also keep amount in UI reasonably consistent (API may recalc after save + refetch)
-        amount: exp.amount
-      };
-    });
+    const amount = Number(expenseForm.amount) || 0;
+    const name = String(expenseForm.name).trim();
 
-    // Store frequency/type on the row so payload can include them
-    const nextListWithMeta = nextList.map((exp) => {
-      if (exp.id !== selectedExpenseId) return exp;
-      return {
-        ...exp,
-        expense_type: expenseForm.frequency
-      };
-    });
+    let nextList;
+    if (expenseModalMode === 'add') {
+      nextList = [
+        ...expensesTableData,
+        {
+          id: `sim-new-${Date.now()}`,
+          category: expenseForm.category,
+          name,
+          value_type: expenseForm.value_type,
+          original_amount: amount,
+          amount,
+          expense_type: expenseForm.frequency,
+        },
+      ];
+    } else {
+      nextList = expensesTableData.map((exp) => {
+        if (exp.id !== selectedExpenseId) return exp;
+        return {
+          ...exp,
+          category: expenseForm.category,
+          name,
+          value_type: expenseForm.value_type,
+          // Persist original_amount so the user-edited amount is used for calculations on backend
+          original_amount: amount,
+          // Also keep amount in UI reasonably consistent (API may recalc after save + refetch)
+          amount: exp.amount,
+          expense_type: expenseForm.frequency,
+        };
+      });
+    }
 
-    setExpensesTableData(nextListWithMeta);
-    const ok = await persistExpensesToApi(nextListWithMeta);
+    setExpensesTableData(nextList);
+    const ok = await persistExpensesToApi(nextList);
     if (ok) {
-      message.success('Expense updated.');
+      message.success(
+        expenseModalMode === 'add'
+          ? 'Expense added to the simulator only.'
+          : 'Simulator expense updated.'
+      );
       closeExpenseModal();
     }
   };
@@ -1090,25 +1123,37 @@ const SimulationDashboard = () => {
 
             {/* Expenses Breakdown */}
             <Card className="shadow-md mb-6">
-              <button
-                type="button"
-                onClick={() => setExpensesExpanded((open) => !open)}
-                className="w-full flex items-center justify-between gap-3 text-left"
-                aria-expanded={expensesExpanded}
-              >
-                <div>
-                  <h2 className="text-xl font-bold text-gray-900">Expenses Breakdown</h2>
-                  <p className="text-sm text-gray-500 mt-0.5">
-                    {expensesTableData.length} expense{expensesTableData.length === 1 ? '' : 's'}
-                    {expensesExpanded ? '' : ' — click to expand'}
-                  </p>
-                </div>
-                <DownOutlined
-                  className={`text-gray-500 transition-transform duration-200 ${
-                    expensesExpanded ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
+              <div className="flex items-start justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setExpensesExpanded((open) => !open)}
+                  className="min-w-0 flex-1 flex items-center justify-between gap-3 text-left"
+                  aria-expanded={expensesExpanded}
+                >
+                  <div>
+                    <h2 className="text-xl font-bold text-gray-900">Expenses Breakdown</h2>
+                    <p className="text-sm text-gray-500 mt-0.5">
+                      {expensesTableData.length} expense{expensesTableData.length === 1 ? '' : 's'}
+                      {expensesExpanded ? '' : ' — click to expand'}
+                      {' · '}
+                      <span className="text-gray-400">Simulator only — does not change Operating Expenses</span>
+                    </p>
+                  </div>
+                  <DownOutlined
+                    className={`shrink-0 text-gray-500 transition-transform duration-200 ${
+                      expensesExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={openExpenseAddModal}
+                  className="shrink-0 !bg-orange-500 hover:!bg-orange-600 !border-orange-500"
+                >
+                  Add An Expense
+                </Button>
+              </div>
               {expensesExpanded ? (
                 <div className="mt-4">
                   <Table
@@ -1198,18 +1243,21 @@ const SimulationDashboard = () => {
         </div>
       </Modal>
 
-      {/* Edit Expense Modal */}
+      {/* Add / Edit Simulator Expense Modal */}
       <Modal
-        title="Edit Expense"
+        title={expenseModalMode === 'add' ? 'Add An Expense' : 'Edit Expense'}
         open={isExpenseModalOpen}
         onCancel={closeExpenseModal}
-        okText="Save"
+        okText={expenseModalMode === 'add' ? 'Add Expense' : 'Save'}
         cancelText="Cancel"
         confirmLoading={expenseModalSaving}
         onOk={handleExpenseModalSave}
         maskClosable={!expenseModalSaving}
         destroyOnClose
       >
+        <p className="mb-4 text-xs text-gray-500">
+          This expense is saved in the simulator only. It will not change your restaurant Operating Expenses.
+        </p>
         <div className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Type</label>
@@ -1239,11 +1287,18 @@ const SimulationDashboard = () => {
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
-            <Input
-              value={expenseForm.category}
-              onChange={(e) => setExpenseForm(prev => ({ ...prev, category: e.target.value }))}
-              placeholder="Category"
-            />
+            <Select
+              value={expenseForm.category || undefined}
+              onChange={(value) => setExpenseForm(prev => ({ ...prev, category: value }))}
+              className="w-full"
+              placeholder="Select category"
+              showSearch
+              optionFilterProp="children"
+            >
+              {EXPENSE_CATEGORIES.map((category) => (
+                <Option key={category} value={category}>{category}</Option>
+              ))}
+            </Select>
           </div>
 
           <div>

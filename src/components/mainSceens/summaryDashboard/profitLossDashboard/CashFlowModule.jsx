@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Card, DatePicker, Popover, Spin, Tag } from 'antd';
+import { Card, DatePicker, Modal, Popover, Spin, Tag } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import {
   FaBriefcase,
@@ -165,9 +165,8 @@ const ACTUAL_VS_BUDGET_HELP = (
   </div>
 );
 
-const WHY_ENVELOPES_HELP = (
-  <div className="max-w-md max-h-[70vh] overflow-y-auto space-y-3 text-sm text-gray-700 pr-1">
-    <p className="font-semibold text-gray-900 text-base">Why Envelopes?</p>
+const WhyEnvelopesContent = () => (
+  <div className="space-y-3 text-sm text-gray-700">
     <p className="font-medium text-gray-800">
       Sales in the bank don’t mean the money is yours to spend.
     </p>
@@ -320,17 +319,40 @@ const EnvelopeModeNote = ({ mode, descriptions, forecastDisabled = false }) => (
   </div>
 );
 
-const WhyEnvelopesButton = () => (
-  <Popover content={WHY_ENVELOPES_HELP} trigger={['click']} placement="bottomLeft">
-    <button
-      type="button"
-      className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-3 py-1.5 text-sm font-medium text-sky-700 hover:bg-sky-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-    >
-      <InfoCircleOutlined />
-      Why Envelopes?
-    </button>
-  </Popover>
-);
+const WhyEnvelopesButton = () => {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-3 py-1.5 text-sm font-medium text-sky-700 hover:bg-sky-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+      >
+        <InfoCircleOutlined />
+        Why Envelopes?
+      </button>
+      <Modal
+        title="Why Envelopes?"
+        open={open}
+        onCancel={() => setOpen(false)}
+        footer={null}
+        width={560}
+        centered
+        destroyOnClose
+        styles={{
+          body: {
+            maxHeight: 'min(70vh, 640px)',
+            overflowY: 'auto',
+            paddingTop: 8,
+          },
+        }}
+      >
+        <WhyEnvelopesContent />
+      </Modal>
+    </>
+  );
+};
 
 const SourceBadge = ({ source, label }) => {
   const text = label || SOURCE_LABELS[source];
@@ -575,13 +597,16 @@ const CashFlowModule = () => {
                 return (
                   <div key={item.key} className={`rounded-2xl border p-4 ${item.tint}`}>
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`inline-flex h-8 w-8 items-center justify-center rounded-full ${item.iconWrap}`}
-                        >
-                          <Icon className="text-sm" />
-                        </span>
-                        <p className="font-medium text-gray-800">{item.title}</p>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex h-8 w-8 items-center justify-center rounded-full ${item.iconWrap}`}
+                          >
+                            <Icon className="text-sm" />
+                          </span>
+                          <p className="font-medium text-gray-800">{item.title}</p>
+                        </div>
+                        <p className="mt-1 pl-10 text-xs text-gray-500">Add to envelope</p>
                       </div>
                       {row.label || row.source ? (
                         <SourceBadge source={row.source} label={row.label} />
@@ -597,7 +622,6 @@ const CashFlowModule = () => {
                         basis={salesAmount > 0 ? salesAmount : planAmount}
                       />
                     </div>
-                    <p className="mt-1 text-xs text-gray-500">Add to envelope</p>
                   </div>
                 );
               })}

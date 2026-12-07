@@ -16,7 +16,7 @@ const FoodCostDetails = ({ data, updateData, errors = {} }) => {
         updateData('cogs_goal', value);
     };
 
-    // Generate percentage options from 15% to 50% with zone colors
+    // Generate percentage options with color coding (aligned with Labor goal dropdown)
     const generatePercentageOptions = () => {
         const options = [];
         for (let i = 1; i <= 36; i++) {
@@ -24,21 +24,21 @@ const FoodCostDetails = ({ data, updateData, errors = {} }) => {
             let zoneLabel = '';
             
             if (i <= 31) {
-                zoneColor = '#52c41a'; // Green zone
-                zoneLabel = ' (Goal)';
+                zoneColor = '#52c41a'; // Green zone (Goal)
+                zoneLabel = '✅ Goal';
             } else if (i <= 33) {
-                zoneColor = '#faad14'; // Yellow zone
-                zoneLabel = ' (Needs Attention)';
+                zoneColor = '#faad14'; // Yellow zone (Needs Attention)
+                zoneLabel = '⚠️ Needs Attention';
             } else {
-                zoneColor = '#ff4d4f'; // Red zone
-                zoneLabel = ' (Danger)';
+                zoneColor = '#ff4d4f'; // Red zone (Danger)
+                zoneLabel = '🔴 Danger';
             }
             
             options.push({
                 value: `${i}%`,
                 label: (
                     <span style={{ color: zoneColor }}>
-                        {i}%{zoneLabel}
+                        {i}% - {zoneLabel}
                     </span>
                 )
             });

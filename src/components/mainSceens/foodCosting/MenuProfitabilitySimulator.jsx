@@ -82,6 +82,186 @@ const emptyChange = () => ({
   volume_elasticity_pct: undefined,
 });
 
+const unitDisplayName = (unit) => {
+  const raw = String(unit || '').trim();
+  if (!raw) return 'unit';
+  const key = raw.toLowerCase();
+  if (['lb', 'lbs', 'pound', 'pounds'].includes(key)) return 'pound';
+  if (['oz', 'ounce', 'ounces'].includes(key)) return 'oz';
+  if (['g', 'gram', 'grams'].includes(key)) return 'g';
+  if (['kg', 'kilogram', 'kilograms'].includes(key)) return 'kg';
+  return raw;
+};
+
+const formatAbsMoney = (n) =>
+  Math.abs(Number(n) || 0).toLocaleString(undefined, {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 2,
+  });
+
+const formatQty = (n) => {
+  const value = Number(n);
+  if (!Number.isFinite(value)) return '—';
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+};
+
+const findBaselineMenuItem = (baseline, menuItemId) =>
+  (baseline?.items || []).find((item) => item.menu_item_id === menuItemId) || null;
+
+const findBaselineIngredient = (baseline, ingredientId) =>
+  (baseline?.ingredients || []).find((ing) => ing.id === ingredientId) || null;
+
+const findRecipeLine = (baseline, menuItemId, ingredientId) => {
+  const item = findBaselineMenuItem(baseline, menuItemId);
+  if (!item) return null;
+  return (
+    (item.recipe_lines || []).find(
+      (line) => String(line.ingredient_id) === String(ingredientId)
+    ) || null
+  );
+};
+
+/** Dynamic label / helper / preview for the change amount field (replaces generic "Value"). */
+const getChangeValueFieldMeta = (row, baseline) => {
+  const amount = Number(row?.value);
+  const hasAmount = row?.value !== null && row?.value !== undefined && row?.value !== '';
+  const absAmount = Math.abs(Number.isFinite(amount) ? amount : 0);
+  const menuItem = findBaselineMenuItem(baseline, row?.menu_item_id);
+  const ingredient = findBaselineIngredient(baseline, row?.ingredient_id);
+  const recipeLine = findRecipeLine(baseline, row?.menu_item_id, row?.ingredient_id);
+  const ingredientUnit = unitDisplayName(ingredient?.unit || recipeLine?.unit);
+  const portionUnit = unitDisplayName(recipeLine?.unit || ingredient?.unit || 'oz');
+  const currentPrice = menuItem ? Number(menuItem.selling_price) : null;
+  const currentCost = ingredient ? Number(ingredient.cost_per_unit) : null;
+  const currentPortion = recipeLine ? Number(recipeLine.quantity) : null;
+
+  switch (row?.type) {
+    case 'price_delta': {
+      const nextPrice =
+        currentPrice != null && Number.isFinite(amount)
+          ? Math.max(0, currentPrice + amount)
+          : null;
+      const helper = !hasAmount
+        ? 'Enter how much to add or subtract from the current menu price.'
+        : amount >= 0
+          ? `Adds ${formatAbsMoney(absAmount)} to the current menu price.`
+          : `Subtracts ${formatAbsMoney(absAmount)} from the current menu price.`;
+      return {
+        label: 'Price change ($)',
+        helper,
+        preview:
+          currentPrice != null && nextPrice != null
+            ? `Preview price: ${money(currentPrice)} → ${money(nextPrice)}`
+            : null,
+        addonAfter: '$',
+        step: 0.01,
+      };
+    }
+    case 'price_set': {
+      const helper = !hasAmount
+        ? 'Enter the new menu price. This replaces the current price.'
+        : `Replaces the current price with ${formatAbsMoney(amount)}.`;
+      return {
+        label: 'New menu price ($)',
+        helper,
+        preview:
+          currentPrice != null && Number.isFinite(amount)
+            ? `Preview price: ${money(currentPrice)} → ${money(Math.max(0, amount))}`
+            : null,
+        addonAfter: '$',
+        step: 0.01,
+        min: 0,
+      };
+    }
+    case 'ingredient_cost_pct': {
+      const nextCost =
+        currentCost != null && Number.isFinite(amount)
+          ? currentCost * (1 + amount / 100)
+          : null;
+      const helper = !hasAmount
+        ? 'Enter the percent to raise or lower this ingredient cost.'
+        : amount >= 0
+          ? `Raises this ingredient cost by ${formatQty(absAmount)}%.`
+          : `Lowers this ingredient cost by ${formatQty(absAmount)}%.`;
+      return {
+        label: 'Ingredient cost change (%)',
+        helper,
+        preview:
+          currentCost != null && nextCost != null
+            ? `Preview cost: ${money(currentCost)}/${ingredientUnit} → ${money(nextCost)}/${ingredientUnit}`
+            : null,
+        addonAfter: '%',
+        step: 1,
+      };
+    }
+    case 'ingredient_cost_set': {
+      return {
+        label: `New cost per ${ingredientUnit} ($)`,
+        helper: !hasAmount
+          ? `Enter the new cost per ${ingredientUnit}. This replaces the current cost.`
+          : `Replaces the current cost per ${ingredientUnit}.`,
+        preview:
+          currentCost != null && Number.isFinite(amount)
+            ? `Preview cost: ${money(currentCost)}/${ingredientUnit} → ${money(Math.max(0, amount))}/${ingredientUnit}`
+            : null,
+        addonAfter: '$',
+        step: 0.01,
+        min: 0,
+      };
+    }
+    case 'portion_delta': {
+      const nextPortion =
+        currentPortion != null && Number.isFinite(amount)
+          ? Math.max(0, currentPortion + amount)
+          : null;
+      const helper = !hasAmount
+        ? `Enter how much ${portionUnit} to add or remove from this recipe portion.`
+        : amount >= 0
+          ? `Adds ${formatQty(absAmount)} ${portionUnit} to this recipe portion.`
+          : `Removes ${formatQty(absAmount)} ${portionUnit} from this recipe portion.`;
+      return {
+        label: `Portion change (${portionUnit})`,
+        helper,
+        preview:
+          currentPortion != null && nextPortion != null
+            ? `Preview portion: ${formatQty(currentPortion)} ${portionUnit} → ${formatQty(nextPortion)} ${portionUnit}`
+            : null,
+        addonAfter: portionUnit,
+        step: 0.1,
+      };
+    }
+    case 'portion_pct': {
+      const nextPortion =
+        currentPortion != null && Number.isFinite(amount)
+          ? Math.max(0, currentPortion * (1 + amount / 100))
+          : null;
+      const helper = !hasAmount
+        ? 'Enter the percent to increase or reduce this recipe portion.'
+        : amount >= 0
+          ? `Increases this recipe portion by ${formatQty(absAmount)}%.`
+          : `Reduces this recipe portion by ${formatQty(absAmount)}%.`;
+      return {
+        label: 'Portion change (%)',
+        helper,
+        preview:
+          currentPortion != null && nextPortion != null
+            ? `Preview portion: ${formatQty(currentPortion)} ${portionUnit} → ${formatQty(nextPortion)} ${portionUnit}`
+            : null,
+        addonAfter: '%',
+        step: 1,
+      };
+    }
+    default:
+      return {
+        label: 'Amount',
+        helper: 'Enter the number for this change.',
+        preview: null,
+        step: 0.01,
+      };
+  }
+};
+
 const buildChangePayload = (row) => {
   const change = { type: row.type, value: row.value };
   if (needsMenuItem(row.type)) change.menu_item_id = row.menu_item_id;
@@ -189,7 +369,8 @@ const MenuProfitabilitySimulator = () => {
         // Placeholder rows (default empty change) are OK when global volume alone drives the sim.
         if (volumeOnly) continue;
         if (missingValue) {
-          message.error('Each change needs a value');
+          const fieldLabel = getChangeValueFieldMeta(row, baseline).label;
+          message.error(`Enter a number for "${fieldLabel}"`);
           return null;
         }
         if (missingMenu) {
@@ -504,16 +685,42 @@ const MenuProfitabilitySimulator = () => {
                       />
                     </Form.Item>
                   )}
-                  <Form.Item label="Value" required>
-                    <InputNumber
-                      className="w-full"
-                      value={row.value}
-                      onChange={(value) => updateChange(row.key, { value })}
-                    />
-                  </Form.Item>
+                  {(() => {
+                    const valueMeta = getChangeValueFieldMeta(row, baseline);
+                    return (
+                      <Form.Item
+                        label={valueMeta.label}
+                        required
+                        help={
+                          <div className="space-y-1">
+                            <p className="m-0 text-xs text-gray-500">{valueMeta.helper}</p>
+                            {valueMeta.preview ? (
+                              <p className="m-0 text-xs font-medium text-gray-700">
+                                {valueMeta.preview}
+                              </p>
+                            ) : null}
+                          </div>
+                        }
+                      >
+                        <InputNumber
+                          className="w-full"
+                          value={row.value}
+                          step={valueMeta.step}
+                          min={valueMeta.min}
+                          addonAfter={valueMeta.addonAfter}
+                          onChange={(value) => updateChange(row.key, { value })}
+                        />
+                      </Form.Item>
+                    );
+                  })()}
                 </Form>
               </Card>
             ))}
+
+            <p className="mb-3 text-xs text-gray-500">
+              Example values only. The selected type determines whether the number is added to
+              the current value or replaces it.
+            </p>
 
             <Space direction="vertical" className="w-full">
               <Button

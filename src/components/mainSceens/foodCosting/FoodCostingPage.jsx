@@ -33,7 +33,11 @@ import {
 import { useNavigate } from 'react-router-dom';
 import PageHeaderSection from '../../common/PageHeaderSection';
 import TooltipIcon from '../../common/TooltipIcon';
-import FranchiseFoodCostPackagesPanel from './FranchiseFoodCostPackagesPanel';
+import FranchiseFoodCostPackagesPanel, {
+  SharedFoodCostingLiteUpgrade,
+  importSharedPackage,
+  useSharedFoodCostPackages,
+} from './FranchiseFoodCostPackagesPanel';
 import useStore from '../../../store/store';
 import {
   deleteIngredient,
@@ -423,6 +427,61 @@ function MenuLineList({
   );
 }
 
+const FoodCostingLiteGate = ({ restaurantId, planName, navigate }) => {
+  const { rows, loading, hasSharedPackages } = useSharedFoodCostPackages(restaurantId);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-24">
+        <Spin size="large" />
+      </div>
+    );
+  }
+
+  if (hasSharedPackages) {
+    return (
+      <SharedFoodCostingLiteUpgrade
+        restaurantId={restaurantId}
+        planName={planName || 'lite'}
+        packages={rows}
+        loading={loading}
+      />
+    );
+  }
+
+  return (
+    <div className="p-2 md:p-4">
+      <PageHeaderSection
+        title="Menu Intelligence"
+        description={
+          <>
+            Growlio tells you how your restaurant is performing.
+            <br />
+            Menu Intelligence tells you how your menu is performing.
+          </>
+        }
+      />
+      <Card className="mx-auto max-w-3xl py-8 text-center">
+        <StarOutlined className="mb-4 text-4xl text-[#FF8132]" />
+        <h2 className="mb-2 text-2xl font-semibold">Grow or Pro plan required</h2>
+        <p className="mb-6 text-gray-600">
+          Menu Intelligence (manual recipes, LIO photo builds, and confidence scores) is available
+          on Grow and Pro. Your current plan
+          {planName ? `: ${planName}` : ''} does not include this module.
+        </p>
+        <Button
+          type="primary"
+          size="large"
+          className="!bg-[#FF8132] hover:!bg-[#EB5B00] border-none"
+          onClick={() => navigate('/dashboard/pricing')}
+        >
+          Upgrade plan
+        </Button>
+      </Card>
+    </div>
+  );
+};
+
 const FoodCostingPage = () => {
   const navigate = useNavigate();
   const fetchCurrentSubscriptionDetails = useStore(
@@ -599,6 +658,11 @@ const FoodCostingPage = () => {
 
   const restaurantId = localStorage.getItem('restaurant_id');
   const locationId = localStorage.getItem('selected_location_id');
+  const {
+    rows: sharedPackages,
+    hasSharedPackages,
+    reload: reloadSharedPackages,
+  } = useSharedFoodCostPackages(allowed ? restaurantId : null);
   const ingredientFilterRef = React.useRef({
     search: '',
     category: '',
@@ -2030,7 +2094,8 @@ const FoodCostingPage = () => {
     setMenuEditorTab('ingredients');
     menuForm.resetFields();
     menuForm.setFieldsValue({
-      selling_price: '0.00',
+      selling_price: undefined,
+      confirm_zero_price: false,
       size_label: '',
       recipe_lines: [emptyRecipeLine()],
       packaging_lines: [],
@@ -2057,11 +2122,16 @@ const FoodCostingPage = () => {
       })) || [];
     const ingredientLines = lines.filter((line) => line.line_role !== 'packaging');
     const packagingLines = lines.filter((line) => line.line_role === 'packaging');
+    const sellingPrice =
+      record.selling_price != null && record.selling_price !== ''
+        ? String(record.selling_price)
+        : undefined;
     menuForm.setFieldsValue({
       name: record.name,
       category: record.category,
       size_label: record.size_label || '',
-      selling_price: record.selling_price != null ? String(record.selling_price) : '0.00',
+      selling_price: sellingPrice,
+      confirm_zero_price: Number(sellingPrice) === 0,
       notes: record.notes,
       recipe_lines: ingredientLines.length ? ingredientLines : [emptyRecipeLine()],
       packaging_lines: packagingLines,
@@ -2215,6 +2285,36 @@ const FoodCostingPage = () => {
       });
     });
 
+  const countValidRecipeIngredients = () => {
+    const lines = menuForm.getFieldValue('recipe_lines') || [];
+    return lines.filter((line) => line?.name || line?.ingredient_id).length;
+  };
+
+  const isZeroSellingPriceValue = (value) => {
+    if (value === null || value === undefined || value === '') return false;
+    const amount = Number(value);
+    return Number.isFinite(amount) && amount === 0;
+  };
+
+  const goToPackagingStep = async () => {
+    const fieldsToValidate = ['name', 'category', 'selling_price'];
+    if (isZeroSellingPriceValue(menuForm.getFieldValue('selling_price'))) {
+      fieldsToValidate.push('confirm_zero_price');
+    }
+    try {
+      await menuForm.validateFields(fieldsToValidate);
+    } catch {
+      setMenuEditorTab('ingredients');
+      return;
+    }
+    if (countValidRecipeIngredients() < 1) {
+      message.error('Add at least one ingredient before continuing.');
+      setMenuEditorTab('ingredients');
+      return;
+    }
+    setMenuEditorTab('packaging');
+  };
+
   const saveMenuItem = async () => {
     try {
       const values = await menuForm.validateFields();
@@ -2225,6 +2325,16 @@ const FoodCostingPage = () => {
       const ingredientLines = (stored.recipe_lines || values.recipe_lines || [])
         .filter((line) => line?.name || line?.ingredient_id)
         .map((line) => ({ ...line, line_role: 'ingredient' }));
+      if (ingredientLines.length < 1) {
+        message.error('Add at least one ingredient before saving.');
+        setMenuEditorTab('ingredients');
+        return;
+      }
+      if (isZeroSellingPriceValue(values.selling_price) && !values.confirm_zero_price) {
+        message.error('Confirm that this menu item is not charged ($0).');
+        setMenuEditorTab('ingredients');
+        return;
+      }
       const packagingLines = noPackagingRequired
         ? []
         : (stored.packaging_lines || values.packaging_lines || [])
@@ -2534,35 +2644,7 @@ const FoodCostingPage = () => {
 
   if (!allowed) {
     return (
-      <div className="p-2 md:p-4">
-        <PageHeaderSection
-          title="Menu Intelligence"
-          description={
-            <>
-              Growlio tells you how your restaurant is performing.
-              <br />
-              Menu Intelligence tells you how your menu is performing.
-            </>
-          }
-        />
-        <Card className="max-w-3xl mx-auto text-center py-8">
-          <StarOutlined className="text-4xl text-[#FF8132] mb-4" />
-          <h2 className="text-2xl font-semibold mb-2">Grow or Pro plan required</h2>
-          <p className="text-gray-600 mb-6">
-            Menu Intelligence (manual recipes, LIO photo builds, and confidence scores) is
-            available on Grow and Pro. Your current plan
-            {planName ? `: ${planName}` : ''} does not include this module.
-          </p>
-          <Button
-            type="primary"
-            size="large"
-            className="!bg-[#FF8132] hover:!bg-[#EB5B00] border-none"
-            onClick={() => navigate('/dashboard/pricing')}
-          >
-            Upgrade plan
-          </Button>
-        </Card>
-      </div>
+      <FoodCostingLiteGate restaurantId={restaurantId} planName={planName} navigate={navigate} />
     );
   }
 
@@ -2963,6 +3045,12 @@ const FoodCostingPage = () => {
       <FranchiseFoodCostPackagesPanel
         restaurantId={restaurantId}
         locationId={locationId}
+        packages={sharedPackages}
+        onImported={() => {
+          reloadSharedPackages();
+          refresh(['dashboard', 'menu', 'ingredients']);
+          loadTabData(activeTab);
+        }}
       />
 
       <Tabs
@@ -2984,7 +3072,33 @@ const FoodCostingPage = () => {
                   refresh(['dashboard']);
                   loadTabData('dashboard');
                 }}
-                onAction={handleIntelligenceAction}
+                onAction={(action) => {
+                  if (action === 'import_shared') {
+                    const pending = sharedPackages.find(
+                      (row) =>
+                        row.allowed_mode === 'copy_customize' && !row.already_copied
+                    );
+                    if (!pending) {
+                      message.info(
+                        'No shared food costing is ready to import. Use Shared Food Costing above to view packages.'
+                      );
+                      return;
+                    }
+                    importSharedPackage({
+                      row: pending,
+                      restaurantId,
+                      locationId,
+                      onSuccess: () => {
+                        reloadSharedPackages();
+                        refresh(['dashboard', 'menu', 'ingredients']);
+                        loadTabData('dashboard');
+                      },
+                    });
+                    return;
+                  }
+                  handleIntelligenceAction(action);
+                }}
+                hasSharedPackages={hasSharedPackages}
               />
             ),
           },
@@ -3756,6 +3870,11 @@ const FoodCostingPage = () => {
               packagingTouchedRef.current = true;
               setLioPackagingNote('');
             }
+            if (Object.prototype.hasOwnProperty.call(changed, 'selling_price')) {
+              if (!isZeroSellingPriceValue(changed.selling_price)) {
+                menuForm.setFieldsValue({ confirm_zero_price: false });
+              }
+            }
           }}
         >
           <Form.Item
@@ -3767,7 +3886,17 @@ const FoodCostingPage = () => {
           </Form.Item>
           <Row gutter={12}>
             <Col span={8}>
-              <Form.Item name="category" label="Category">
+              <Form.Item
+                name="category"
+                label="Category"
+                rules={[
+                  {
+                    required: true,
+                    whitespace: true,
+                    message: 'Category is required',
+                  },
+                ]}
+              >
                 <Input placeholder="Pizza" />
               </Form.Item>
             </Col>
@@ -3777,17 +3906,69 @@ const FoodCostingPage = () => {
               </Form.Item>
             </Col>
             <Col span={8}>
-              <Form.Item name="selling_price" label="Selling price">
+              <Form.Item
+                name="selling_price"
+                label="Selling price"
+                rules={[
+                  { required: true, message: 'Selling price is required' },
+                  {
+                    validator: (_, value) => {
+                      if (value === null || value === undefined || value === '') {
+                        return Promise.reject(new Error('Selling price is required'));
+                      }
+                      const amount = Number(value);
+                      if (!Number.isFinite(amount) || amount < 0) {
+                        return Promise.reject(new Error('Enter a valid selling price'));
+                      }
+                      return Promise.resolve();
+                    },
+                  },
+                ]}
+              >
                 <InputNumber
                   className="w-full"
                   min={0}
                   step={0.01}
                   precision={2}
                   stringMode
+                  placeholder="0.00"
                 />
               </Form.Item>
             </Col>
           </Row>
+          <Form.Item
+            noStyle
+            shouldUpdate={(prev, cur) => prev.selling_price !== cur.selling_price}
+          >
+            {() => {
+              if (!isZeroSellingPriceValue(menuForm.getFieldValue('selling_price'))) {
+                return null;
+              }
+              return (
+                <Form.Item
+                  name="confirm_zero_price"
+                  valuePropName="checked"
+                  className="mb-4"
+                  rules={[
+                    {
+                      validator: (_, value) =>
+                        value
+                          ? Promise.resolve()
+                          : Promise.reject(
+                              new Error(
+                                'Confirm that this menu item is not charged ($0)'
+                              )
+                            ),
+                    },
+                  ]}
+                >
+                  <Checkbox>
+                    I confirm this menu item is not charged (selling price is $0)
+                  </Checkbox>
+                </Form.Item>
+              );
+            }}
+          </Form.Item>
           <Form.Item name="notes" label="Notes">
             <Input.TextArea rows={2} />
           </Form.Item>
@@ -3805,7 +3986,7 @@ const FoodCostingPage = () => {
             </button>
             <button
               type="button"
-              onClick={() => setMenuEditorTab('packaging')}
+              onClick={goToPackagingStep}
               className={`rounded-md px-3 py-2 text-sm font-semibold ${
                 menuEditorTab === 'packaging'
                   ? 'bg-[#FF8132] text-white'
@@ -3842,7 +4023,7 @@ const FoodCostingPage = () => {
             <div className="mt-4 rounded-lg border border-orange-200 bg-orange-50 px-4 py-3">
               <p className="m-0 text-sm font-semibold text-orange-700">Next step: Add packaging</p>
               <p className="mb-0 mt-1 text-sm text-gray-600">
-                Do not leave boxes, bags, napkins, utensils, or other disposables on this tab.
+                Do not add boxes, bags, napkins, utensils, or other disposables on this tab.
               </p>
             </div>
           </div>
@@ -3934,7 +4115,7 @@ const FoodCostingPage = () => {
                         <Button
                           type="primary"
                           className="!bg-[#FF8132] border-none"
-                          onClick={() => setMenuEditorTab('packaging')}
+                          onClick={goToPackagingStep}
                         >
                           Next: Packaging
                         </Button>

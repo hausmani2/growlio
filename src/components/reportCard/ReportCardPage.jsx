@@ -21,13 +21,53 @@ const REPORT_CARD_TUTORIAL = {
   watchUrl: 'https://www.youtube.com/watch?v=XexAdO4ocK0',
 };
 
+const currentWeekRange = () => [dayjs().startOf('week'), dayjs().endOf('week')];
+const lastMonthRange = () => [
+  dayjs().subtract(1, 'month').startOf('month'),
+  dayjs().subtract(1, 'month').endOf('month'),
+];
+
+const isSameDayRange = (range, compare) => {
+  const [start, end] = range || [];
+  const [cmpStart, cmpEnd] = compare || [];
+  return Boolean(
+    start &&
+      end &&
+      cmpStart &&
+      cmpEnd &&
+      start.isSame(cmpStart, 'day') &&
+      end.isSame(cmpEnd, 'day')
+  );
+};
+
 const ReportCardPage = () => {
   const navigate = useNavigate();
   const [activeRestaurantId, setActiveRestaurantId] = useState(() => localStorage.getItem('restaurant_id'));
-  const [dateRange, setDateRange] = useState([
-    dayjs().startOf('week'),
-    dayjs().endOf('week'),
-  ]);
+  // Free Profitability Score seeds last month into DailyDashboardData. Prefer that
+  // range when setup is still incomplete so new signups see a score immediately.
+  const [dateRange, setDateRange] = useState(() => {
+    try {
+      const cached = useStore.getState()?.restaurantOnboardingData;
+      const progress = cached ? getOnboardingProgress(cached) : null;
+      const complete = progress?.restaurant?.onboarding_complete === true;
+      if (progress?.restaurant && !complete) return lastMonthRange();
+    } catch (_) {
+      // fall through to current week
+    }
+    return currentWeekRange();
+  });
+  const [quickSelectLabel, setQuickSelectLabel] = useState(() => {
+    try {
+      const cached = useStore.getState()?.restaurantOnboardingData;
+      const progress = cached ? getOnboardingProgress(cached) : null;
+      const complete = progress?.restaurant?.onboarding_complete === true;
+      if (progress?.restaurant && !complete) return 'Last Month';
+    } catch (_) {
+      // fall through
+    }
+    return 'Current Week';
+  });
+  const didFallbackToLastMonthRef = useRef(false);
   const [isTutorialModalVisible, setIsTutorialModalVisible] = useState(false);
   
   const { 
@@ -197,6 +237,28 @@ const ReportCardPage = () => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dateRange]);
+
+  // If the selected range has no daily sales yet (common right after signup when
+  // the UI was on Current Week), fall back once to Last Month where free-score
+  // data is seeded from Sales Information.
+  useEffect(() => {
+    const isInsufficient =
+      salesInformationSummaryError === 'Insufficient Data' ||
+      salesInformationSummary?.message === 'Insufficient Data' ||
+      salesInformationSummary?.error === 'Insufficient Data';
+    if (!isInsufficient || salesInformationSummaryLoading) return;
+    if (didFallbackToLastMonthRef.current) return;
+    if (isSameDayRange(dateRange, lastMonthRange())) return;
+
+    didFallbackToLastMonthRef.current = true;
+    setQuickSelectLabel('Last Month');
+    setDateRange(lastMonthRange());
+  }, [
+    salesInformationSummary,
+    salesInformationSummaryError,
+    salesInformationSummaryLoading,
+    dateRange,
+  ]);
 
   const skipInitialLocationRefetch = useRef(true);
   useEffect(() => {
@@ -373,7 +435,10 @@ const ReportCardPage = () => {
             goals={goals}
             metrics={metrics}
             summary={summary}
+            dateRange={dateRange}
+            quickSelectLabel={quickSelectLabel}
             onDateRangeChange={setDateRange}
+            onQuickSelectLabelChange={setQuickSelectLabel}
             loading={salesInformationSummaryLoading}
             gradeDetails={gradeDetails}
             showNextSteps={false}

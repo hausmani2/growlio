@@ -1451,15 +1451,15 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
                                   <Table.Summary.Cell index={cellIndex++}>
                                     <Text strong style={{ color: '#1890ff' }}>{pageData.reduce((sum, record) => sum + (parseFloat(record.laborHoursBudget) || 0), 0).toFixed(1)} hrs</Text>
                                   </Table.Summary.Cell>
+                                  <Table.Summary.Cell index={cellIndex++}>
+                                    <Text strong style={{ color: '#1890ff' }}>${pageData.reduce((sum, record) => sum + (parseFloat(record.budgetedLaborDollars) || 0), 0).toFixed(2)}</Text>
+                                  </Table.Summary.Cell>
                                   {/* Conditionally show Labor Hours - Actual total */}
                                   {laborMethod !== 'cost-only' && (
                                     <Table.Summary.Cell index={cellIndex++}>
                                       <Text strong style={{ color: '#1890ff' }}>{pageData.reduce((sum, record) => sum + (parseFloat(record.laborHoursActual) || 0), 0).toFixed(1)} hrs</Text>
                                     </Table.Summary.Cell>
                                   )}
-                                  <Table.Summary.Cell index={cellIndex++}>
-                                    <Text strong style={{ color: '#1890ff' }}>${pageData.reduce((sum, record) => sum + (parseFloat(record.budgetedLaborDollars) || 0), 0).toFixed(2)}</Text>
-                                  </Table.Summary.Cell>
                                   {/* Conditionally show Actual Labor $ total */}
                                   {laborMethod !== 'hours-only' && (
                                     <Table.Summary.Cell index={cellIndex++}>
@@ -1523,6 +1523,18 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
                                   return <Text>{(parseFloat(value) || 0).toFixed(1)} hrs</Text>;
                                 }
                               },
+                              {
+                                title: 'Budget Labor $',
+                                dataIndex: 'budgetedLaborDollars',
+                                key: 'budgetedLaborDollars',
+                                width: 120,
+                                render: (value, record) => {
+                                  if (record.restaurantOpen === false) {
+                                    return <Text style={{ color: '#999', fontStyle: 'italic' }}>CLOSED</Text>;
+                                  }
+                                  return <Text>${(parseFloat(value) || 0).toFixed(2)}</Text>;
+                                }
+                              },
                               // Conditionally show Labor Hours - Actual based on labor_record_method
                               ...(getLaborRecordMethod() === 'cost-only' ? [] : [{
                                 title: 'Labor Hours - Actual',
@@ -1548,18 +1560,6 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
                                   );
                                 }
                               }]),
-                              {
-                                title: 'Budgeted Labor $',
-                                dataIndex: 'budgetedLaborDollars',
-                                key: 'budgetedLaborDollars',
-                                width: 120,
-                                render: (value, record) => {
-                                  if (record.restaurantOpen === false) {
-                                    return <Text style={{ color: '#999', fontStyle: 'italic' }}>CLOSED</Text>;
-                                  }
-                                  return <Text>${(parseFloat(value) || 0).toFixed(2)}</Text>;
-                                }
-                              },
                               // Conditionally show Actual Labor $ based on labor_record_method
                               ...(getLaborRecordMethod() === 'hours-only' ? [] : [{
                                 title: 'Actual Labor $',

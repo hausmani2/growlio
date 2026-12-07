@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Input, Select, message } from 'antd';
 import PlaceSearchInput from '../../common/PlaceSearchInput';
-import { parseAddressComponents } from '../../../utils/parseAddressComponents';
+import { parsePlaceAddress } from '../../../utils/parseAddressComponents';
 import ToggleSwitch from '../../buttons/ToggleSwitch';
 
 const { Option } = Select;
@@ -26,39 +26,22 @@ const BasicInformationStep = ({ data, updateData, onNext, onBack, validateStep }
 
   // Handle address selection from Google Places
   const handleAddressSelect = (formattedAddress, lat, lng, details) => {
-    // Update full address with formatted address
-    setFullAddress(formattedAddress);
-    
-    // Update latitude and longitude if available
+    const parsed = parsePlaceAddress(details, formattedAddress);
+    setFullAddress(parsed.streetAddress || formattedAddress || '');
     if (lat !== null && lng !== null) {
       setLatitude(lat);
       setLongitude(lng);
     }
-    
-    // Parse and auto-fill address components if available
-    if (details && details.address_components) {
-      const parsed = parseAddressComponents(details.address_components);
-      
-      // Update city
-      if (parsed.city) {
-        setCity(parsed.city);
-        if (errors.city) {
-          setErrors(prev => ({ ...prev, city: '' }));
-        }
-      }
-      
-      // Update state (use short_name which is the state code like "TX", "CA")
-      if (parsed.state) {
-        setState(parsed.state);
-        if (errors.state) {
-          setErrors(prev => ({ ...prev, state: '' }));
-        }
-      }
-      
-      // Update zip code
-      if (parsed.zipCode) {
-        setZipCode(parsed.zipCode);
-      }
+    if (parsed.city) setCity(parsed.city);
+    if (parsed.state) setState(parsed.state);
+    if (parsed.zipCode) setZipCode(parsed.zipCode);
+    if (parsed.city || parsed.state || parsed.zipCode) {
+      setErrors((prev) => ({
+        ...prev,
+        city: '',
+        state: '',
+        zipCode: '',
+      }));
     }
   };
 

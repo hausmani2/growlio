@@ -647,8 +647,13 @@ const createOnBoardingSlice = (set, get) => ({
     },
     
     // Submit individual step data
-    submitStepData: async (stepName, stepData, onSuccess) => {
-        set(() => ({ onboardingLoading: true, onboardingError: null }));
+    submitStepData: async (stepName, stepData, onSuccess, options = {}) => {
+        const silent = options?.silent === true;
+        if (silent) {
+            set(() => ({ onboardingError: null }));
+        } else {
+            set(() => ({ onboardingLoading: true, onboardingError: null }));
+        }
         
         try {
             const currentState = get().completeOnboardingData;
@@ -710,8 +715,7 @@ const createOnBoardingSlice = (set, get) => ({
                 const errorMessage = `API request failed with status ${response.status}. Please try again.`;
                 
                 set(() => ({
-                    onboardingLoading: false,
-                    onboardingError: errorMessage
+                    ...(silent ? {} : { onboardingLoading: false, onboardingError: errorMessage }),
                 }));
                 
                 throw new Error(errorMessage);
@@ -763,7 +767,7 @@ const createOnBoardingSlice = (set, get) => ({
                 
                 set(() => ({
                     completeOnboardingData: updatedData,
-                    onboardingLoading: false,
+                    ...(silent ? {} : { onboardingLoading: false }),
                     onboardingError: null
                 }));
             } else {
@@ -778,7 +782,7 @@ const createOnBoardingSlice = (set, get) => ({
                 
                 set(() => ({
                     completeOnboardingData: updatedData,
-                    onboardingLoading: false,
+                    ...(silent ? {} : { onboardingLoading: false }),
                     onboardingError: null
                 }));
             }
@@ -828,8 +832,9 @@ const createOnBoardingSlice = (set, get) => ({
                                 `Failed to save ${stepName}. Please try again.`;
             
             set(() => ({
-                onboardingLoading: false,
-                onboardingError: errorMessage
+                ...(silent
+                    ? {}
+                    : { onboardingLoading: false, onboardingError: errorMessage }),
             }));
             
             throw new Error(errorMessage);

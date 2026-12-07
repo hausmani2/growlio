@@ -188,8 +188,36 @@ const DriverListCard = ({ title, subtitle, sharePct, shareLabel, items, extra })
   </Card>
 );
 
-const MenuIntelligenceEmptyState = ({ empty, posConnected, onAction }) => {
+const MenuIntelligenceEmptyState = ({ empty, posConnected, onAction, hasSharedPackages }) => {
   const type = empty?.type;
+
+  if (hasSharedPackages) {
+    return (
+      <div className="space-y-6">
+        <Card className="shadow-sm border border-gray-100">
+          <h2 className="text-2xl font-semibold text-gray-900">Let&apos;s build your menu</h2>
+          <p className="mt-2 max-w-3xl text-gray-600">
+            Your organization has already shared food costing with you. Import their food costing to
+            get a head start, or build your own menu from scratch.
+          </p>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <Button
+              type="primary"
+              size="large"
+              className="!bg-[#FF8132] hover:!bg-[#EB5B00] border-none"
+              onClick={() => onAction('import_shared')}
+            >
+              Import Shared Food Costing
+            </Button>
+            <Button size="large" onClick={() => onAction('build_from_photo')}>
+              Build My Own Menu
+            </Button>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <Card className="shadow-sm border border-gray-100">
@@ -277,6 +305,7 @@ const MenuIntelligenceDashboard = ({
   onDateChange,
   onRefresh,
   onAction,
+  hasSharedPackages = false,
 }) => {
   const navigate = useNavigate();
   const [performanceFilter, setPerformanceFilter] = useState('all');
@@ -382,6 +411,18 @@ const MenuIntelligenceDashboard = ({
   );
 
   if (!intel) {
+    if (hasSharedPackages) {
+      return (
+        <Spin spinning={loading}>
+          <MenuIntelligenceEmptyState
+            empty={empty}
+            posConnected={false}
+            onAction={onAction}
+            hasSharedPackages
+          />
+        </Spin>
+      );
+    }
     return (
       <Spin spinning={loading}>
         <Card className="shadow-sm border border-gray-100">
@@ -402,6 +443,7 @@ const MenuIntelligenceDashboard = ({
           empty={empty}
           posConnected={intel?.pos_connected}
           onAction={onAction}
+          hasSharedPackages={hasSharedPackages}
         />
       </Spin>
     );
