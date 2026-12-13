@@ -163,6 +163,29 @@ export const importSharedPackage = async ({
   }
 };
 
+const LITE_UNLOCK_BENEFITS = [
+  {
+    icon: <FileTextOutlined className="text-[#FF8132]" />,
+    title: 'Access Shared Food Costing',
+    body: 'Use ingredients, recipes and menu costing provided by your organization.',
+  },
+  {
+    icon: <CalculatorOutlined className="text-[#FF8132]" />,
+    title: 'Know Your True Food Costs',
+    body: 'Understand exactly what it costs to prepare each menu item.',
+  },
+  {
+    icon: <RiseOutlined className="text-[#FF8132]" />,
+    title: 'Improve Your Menu Profitability',
+    body: 'Identify your most profitable items and opportunities to improve margins.',
+  },
+  {
+    icon: <StarOutlined className="text-[#FF8132]" />,
+    title: 'Get Insights from LIO',
+    body: 'Discover opportunities to reduce food costs and increase profits.',
+  },
+];
+
 /** Lite Menu Intelligence gate when organization has shared food costing. */
 export const SharedFoodCostingLiteUpgrade = ({
   restaurantId,
@@ -171,11 +194,13 @@ export const SharedFoodCostingLiteUpgrade = ({
   loading = false,
 }) => {
   const navigate = useNavigate();
-  const first = packages[0];
+  const planLabel = planName
+    ? `${planName.charAt(0).toUpperCase()}${planName.slice(1)} Plan`
+    : 'Lite Plan';
 
   return (
     <div className="p-2 md:p-4">
-      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 className="m-0 text-2xl font-bold text-[#FF8132] md:text-3xl">Menu Intelligence</h1>
           <p className="mb-0 mt-1 text-sm text-gray-600">
@@ -183,12 +208,16 @@ export const SharedFoodCostingLiteUpgrade = ({
           </p>
         </div>
         <Tag className="!m-0 w-fit rounded-full border-orange-200 bg-orange-50 px-3 py-1 text-orange-700">
-          {planName ? `${planName.charAt(0).toUpperCase()}${planName.slice(1)} Plan` : 'Lite Plan'}
+          {planLabel}
         </Tag>
       </div>
 
-      <Card className="mb-4 border border-orange-100 shadow-sm" loading={loading}>
-        <div className="mb-4 flex gap-3 rounded-xl border border-orange-100 bg-orange-50/70 px-4 py-3">
+      <div
+        className={`mb-4 rounded-2xl border border-orange-100 bg-white p-4 sm:p-5 shadow-sm ${
+          loading ? 'opacity-70' : ''
+        }`}
+      >
+        <div className="mb-4 flex gap-3 rounded-xl border border-orange-100 bg-orange-50 px-4 py-3">
           <FileTextOutlined className="mt-0.5 text-xl text-[#FF8132]" />
           <div>
             <Text strong className="text-[#FF8132]">
@@ -196,104 +225,81 @@ export const SharedFoodCostingLiteUpgrade = ({
             </Text>
             <p className="mb-0 mt-1 text-sm text-gray-600">
               Get a head start with ingredients, recipes and menu costing already prepared by your
-              organization.
+              organization. Upgrade to Growlio Grow to import them into this location.
             </p>
           </div>
         </div>
 
-        <Table
-          rowKey="id"
-          size="middle"
-          pagination={false}
-          dataSource={packages}
-          locale={{ emptyText: 'No shared food costing available yet.' }}
-          columns={[
-            {
-              title: 'Food Costing Name',
-              dataIndex: 'name',
-              render: (name) => name || first?.name || 'Shared Food Costing',
-            },
-            {
-              title: 'Availability',
-              render: () => (
-                <span className="inline-flex items-center gap-2 text-emerald-600">
-                  <CheckCircleOutlined />
-                  Ready to Import
-                </span>
-              ),
-            },
-            {
-              title: 'Access',
-              render: () => (
-                <span className="inline-flex items-center gap-2 text-gray-500">
-                  <LockOutlined />
-                  Upgrade Required
-                </span>
-              ),
-            },
-          ]}
-        />
-      </Card>
-
-      <Card className="mx-auto max-w-3xl border border-gray-100 text-center shadow-sm">
-        <div className="mx-auto mb-5 flex h-28 w-28 items-center justify-center rounded-2xl bg-orange-50">
-          <LockOutlined className="text-5xl text-[#FF8132]" />
-        </div>
-        <Title level={3} className="!mb-2 !text-gray-900">
-          Your Food Costing Is Ready. Let&apos;s Put It to Work.
-        </Title>
-        <Paragraph className="mx-auto mb-6 max-w-xl text-gray-600">
-          Your organization has already done the work. Upgrade to Growlio Grow to unlock your shared
-          food costing and start managing your menu profitability.
-        </Paragraph>
-
-        <div className="mx-auto mb-8 max-w-xl space-y-4 text-left">
-          {[
-            {
-              icon: <FileTextOutlined className="text-[#FF8132]" />,
-              title: 'Access Shared Food Costing',
-              body: 'Use ingredients, recipes and menu costing provided by your organization.',
-            },
-            {
-              icon: <CalculatorOutlined className="text-[#FF8132]" />,
-              title: 'Know Your True Food Costs',
-              body: 'Understand exactly what it costs to prepare each menu item.',
-            },
-            {
-              icon: <RiseOutlined className="text-[#FF8132]" />,
-              title: 'Improve Your Menu Profitability',
-              body: 'Identify your most profitable items and opportunities to improve margins.',
-            },
-            {
-              icon: <StarOutlined className="text-[#FF8132]" />,
-              title: 'Get Insights from LIO',
-              body: 'Discover opportunities to reduce food costs and increase profits.',
-            },
-          ].map((item) => (
-            <div key={item.title} className="flex gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50">
-                {item.icon}
-              </div>
-              <div>
-                <Text strong className="text-gray-900">
-                  {item.title}
-                </Text>
-                <p className="mb-0 text-sm text-gray-600">{item.body}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <Button
-          type="primary"
-          size="large"
-          block
-          className="!h-12 max-w-xl !bg-[#FF8132] hover:!bg-[#EB5B00] border-none font-semibold"
-          onClick={() => navigate('/dashboard/pricing')}
+        <div
+          className={`grid grid-cols-1 gap-3 ${
+            packages.length >= 3 ? 'md:grid-cols-3' : packages.length === 2 ? 'md:grid-cols-2' : ''
+          }`}
         >
-          Upgrade to Growlio Grow
-        </Button>
-      </Card>
+          {(packages.length ? packages : [{ id: 'empty', name: 'Shared Food Costing' }]).map(
+            (row) => (
+              <div
+                key={row.id}
+                className="flex h-full flex-col rounded-xl border border-gray-100 bg-gray-50/80 p-4"
+              >
+                <p className="m-0 mb-3 text-base font-semibold text-gray-900">
+                  {row.name || 'Shared Food Costing'}
+                </p>
+                <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-sm text-emerald-600">
+                    <CheckCircleOutlined />
+                    Ready to Import
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-sm text-gray-500">
+                    <LockOutlined />
+                    Upgrade Required
+                  </span>
+                </div>
+              </div>
+            )
+          )}
+        </div>
+      </div>
+
+      <div className="overflow-hidden rounded-2xl border border-orange-100 bg-white shadow-sm">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+          <div className="flex flex-col justify-center bg-gradient-to-br from-[#FFF8F1] to-white p-6 sm:p-8">
+            <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-orange-100">
+              <LockOutlined className="text-3xl text-[#FF8132]" />
+            </div>
+            <Title level={3} className="!mb-2 !text-gray-900">
+              Your Food Costing Is Ready. Let&apos;s Put It to Work.
+            </Title>
+            <Paragraph className="mb-6 text-gray-600">
+              Your organization has already done the work. Upgrade to Growlio Grow to unlock your
+              shared food costing and start managing your menu profitability.
+            </Paragraph>
+            <Button
+              type="primary"
+              size="large"
+              className="!h-12 w-full max-w-sm !bg-[#FF8132] hover:!bg-[#EB5B00] border-none font-semibold"
+              onClick={() => navigate('/dashboard/pricing')}
+            >
+              Upgrade to Growlio Grow
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 border-t border-orange-50 p-6 sm:grid-cols-2 sm:p-8 lg:border-l lg:border-t-0">
+            {LITE_UNLOCK_BENEFITS.map((item) => (
+              <div key={item.title} className="flex gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50">
+                  {item.icon}
+                </div>
+                <div>
+                  <Text strong className="text-gray-900">
+                    {item.title}
+                  </Text>
+                  <p className="mb-0 mt-1 text-sm leading-relaxed text-gray-600">{item.body}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

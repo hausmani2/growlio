@@ -41,7 +41,7 @@ const PlanYourWeekSummary = ({
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr_auto_1fr] gap-3 items-stretch">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
         <SummaryFlowCard
           step="1"
           title="Expected Net Sales"
@@ -60,8 +60,6 @@ const PlanYourWeekSummary = ({
           ) : null}
         </SummaryFlowCard>
 
-        <FlowArrow />
-
         <SummaryFlowCard
           step="2"
           title="Your Spending Plan"
@@ -76,8 +74,6 @@ const PlanYourWeekSummary = ({
             Fixed expenses {formatPlanCurrency(totals.fixedExpenses)}
           </p>
         </SummaryFlowCard>
-
-        <FlowArrow />
 
         <SummaryFlowCard
           step="3"
@@ -146,23 +142,17 @@ const PlanYourWeekSummary = ({
 };
 
 const SummaryFlowCard = ({ step, title, amount, amountClass, children }) => (
-  <div className="rounded-xl border-2 border-[#FF8132] bg-white overflow-hidden shadow-sm h-full">
+  <div className="rounded-xl border-2 border-[#FF8132] bg-white overflow-hidden shadow-sm h-full flex flex-col">
     <div className="bg-[#FF8132] px-4 py-2 flex items-center gap-2">
       <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#FF8132] text-sm font-bold">
         {step}
       </span>
       <h3 className="text-white font-semibold text-sm sm:text-base m-0">{title}</h3>
     </div>
-    <div className="px-4 py-4">
+    <div className="px-4 py-4 flex-1">
       <p className={`text-3xl sm:text-4xl font-bold m-0 mb-2 ${amountClass}`}>{amount}</p>
       {children}
     </div>
-  </div>
-);
-
-const FlowArrow = () => (
-  <div className="hidden lg:flex items-center justify-center text-[#FF8132] text-2xl font-bold px-1">
-    →
   </div>
 );
 
