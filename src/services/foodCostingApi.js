@@ -103,6 +103,39 @@ export const fetchIngredients = async ({
   return normalizePaginated(res.data);
 };
 
+/** Load every catalog page so Ingredients & Packaging is not capped at 25/100. */
+export const fetchAllIngredients = async (opts = {}) => {
+  const pageSize = Math.min(Number(opts.pageSize) || 500, 500);
+  let page = 1;
+  const results = [];
+  let count = 0;
+  for (;;) {
+    const data = await fetchIngredients({ ...opts, page, pageSize });
+    count = Number(data.count) || 0;
+    results.push(...(data.results || []));
+    if (!data.results?.length || results.length >= count || page >= 50) break;
+    page += 1;
+  }
+  const seen = new Set();
+  const unique = results.filter((row) => {
+    const id = row?.id;
+    if (id == null || seen.has(id)) return id == null;
+    seen.add(id);
+    return true;
+  });
+  return {
+    count: count || unique.length,
+    page: 1,
+    page_size: unique.length,
+    results: unique,
+  };
+};
+
+export const fetchIngredient = async (id) => {
+  const res = await apiGet(`/food_costing/ingredients/${id}/`);
+  return res.data;
+};
+
 export const createIngredient = async (payload) => {
   const { restaurant_id } = withIds();
   const res = await apiPost('/food_costing/ingredients/', {

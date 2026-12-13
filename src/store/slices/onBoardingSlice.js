@@ -157,7 +157,15 @@ const createOnBoardingSlice = (set, get) => ({
     /** Clear per-location setup steps so the next fetch reflects the selected location. */
     resetLocationScopedOnboardingSteps: () => {
         const current = get().completeOnboardingData;
-        if (!current) return;
+        // Mark onboarding stale for the new location. Do NOT wipe Sales Channels /
+        // Third Party to online:false / providers:[]. That snapshot was being
+        // treated as authoritative when a refresh failed or returned no
+        // SalesChannel row, which hid Close Day Online / App / delivery columns
+        // until the user re-saved Operating Information.
+        if (!current) {
+            set({ lastLoadedOnboardingLocationId: null });
+            return;
+        }
         set({
             lastLoadedOnboardingLocationId: null,
             completeOnboardingData: {
@@ -178,14 +186,6 @@ const createOnBoardingSlice = (set, get) => ({
                 'Food Cost Details': {
                     status: false,
                     data: { cogs_goal: '', delivery_days: [] },
-                },
-                'Sales Channels': {
-                    status: false,
-                    data: { in_store: true, online: false, from_app: false },
-                },
-                'Third Party': {
-                    status: false,
-                    data: { third_party: false, providers: [] },
                 },
                 Expense: {
                     status: false,
@@ -1160,20 +1160,48 @@ const createOnBoardingSlice = (set, get) => ({
                         delivery_days: data.delivery_days || []
                     };
                 } else if (stepName === "Sales Channels" && data) {
-                    // Handle Sales Channels data mapping
+                    // Handle Sales Channels data mapping.
+                    // Days/POS can be present without a SalesChannel row. Missing
+                    // online/from_app must NOT become false defaults or Close Day
+                    // permanently drops those columns.
+                    const hasChannelFlags = ['in_store', 'online', 'from_app'].some(
+                        (key) => Object.prototype.hasOwnProperty.call(data, key)
+                    );
+                    const previousChannels =
+                        get().completeOnboardingData?.['Sales Channels']?.data || {};
+                    const channelFlags = hasChannelFlags
+                        ? {
+                            in_store: data.in_store !== undefined ? data.in_store : true,
+                            online: Boolean(data.online),
+                            from_app: Boolean(data.from_app),
+                        }
+                        : {
+                            in_store:
+                                previousChannels.in_store !== undefined
+                                    ? previousChannels.in_store
+                                    : true,
+                            online: Boolean(previousChannels.online),
+                            from_app: Boolean(previousChannels.from_app),
+                        };
                     processedData = {
-                        in_store: data.in_store !== undefined ? data.in_store : true,
-                        online: data.online !== undefined ? data.online : false,
-                        from_app: data.from_app !== undefined ? data.from_app : false,
-                        restaurant_days: data.restaurant_days || [],
+                        ...channelFlags,
+                        restaurant_days: data.restaurant_days || previousChannels.restaurant_days || [],
                         week_start_day: data.week_start_day !== undefined && data.week_start_day !== null
                             ? data.week_start_day
-                            : 0,
-                        pos_system: data.pos_system || '',
-                        pos_system_other: data.pos_system_other || '',
-                        separate_online_ordering: data.separate_online_ordering !== undefined ? data.separate_online_ordering : false,
-                        pos_for_employee_hours: data.pos_for_employee_hours !== undefined ? data.pos_for_employee_hours : false,
-                        third_party_orders_to_pos: data.third_party_orders_to_pos !== undefined ? data.third_party_orders_to_pos : false
+                            : (previousChannels.week_start_day !== undefined
+                                ? previousChannels.week_start_day
+                                : 0),
+                        pos_system: data.pos_system || previousChannels.pos_system || '',
+                        pos_system_other: data.pos_system_other || previousChannels.pos_system_other || '',
+                        separate_online_ordering: data.separate_online_ordering !== undefined
+                            ? data.separate_online_ordering
+                            : Boolean(previousChannels.separate_online_ordering),
+                        pos_for_employee_hours: data.pos_for_employee_hours !== undefined
+                            ? data.pos_for_employee_hours
+                            : Boolean(previousChannels.pos_for_employee_hours),
+                        third_party_orders_to_pos: data.third_party_orders_to_pos !== undefined
+                            ? data.third_party_orders_to_pos
+                            : Boolean(previousChannels.third_party_orders_to_pos),
                     };
                 } else if (stepName === "Third Party" && data) {
                     // Handle Third Party data mapping
@@ -1299,11 +1327,12 @@ const createOnBoardingSlice = (set, get) => ({
                 errorMessage = error.message;
             }
             
+            // Never mark this location as loaded on failure. Doing so made
+            // Close Day treat reset/default Sales Channels (online=false) as real.
             if (get().onboardingLoadSeq === loadSeq) {
-                set(() => ({ 
-                    onboardingLoading: false, 
+                set(() => ({
+                    onboardingLoading: false,
                     onboardingError: shouldSetError ? errorMessage : null,
-                    lastLoadedOnboardingLocationId: requestedLocationId,
                 }));
             }
             

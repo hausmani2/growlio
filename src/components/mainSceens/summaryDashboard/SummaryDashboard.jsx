@@ -7,11 +7,11 @@ import { PlusOutlined, DollarOutlined, ArrowRightOutlined, InfoCircleOutlined } 
 import { useNavigate, useLocation } from 'react-router-dom';
 import useStore from '../../../store/store';
 import useRestaurantGoals from '../../../hooks/useRestaurantGoals';
-import SummaryTableDashboard from './SummaryTableDashboard';
 import WeeklySummaryTable from './WeeklySummaryTable';
-import BudgetDashboard from './BudgetDashboard';
+import PlanYourWeekSummary from './PlanYourWeekSummary';
+import DailySpendingPlanTable from './DailySpendingPlanTable';
 import SalesDataModal from './SalesDataModal';
-import BudgetLioAnalysisCard from '../../growlioIQ/BudgetLioAnalysisCard';
+import BudgetPlanLioCard from '../../growlioIQ/BudgetPlanLioCard';
 import { printUtils } from '../../../utils/printUtils';
 // CalendarUtils replaced with Week Picker
 import useSalesDataPopup from '../../../utils/useSalesDataPopup';
@@ -24,6 +24,7 @@ import {
 } from '../../../utils/onboardingUtils';
 import FirstBudgetCreatedModal from '../../onBoarding/FirstBudgetCreatedModal';
 import { weekRangeForKnownStart } from '../../../utils/weekStart';
+import { buildWeekDataForSalesModal } from '../../../utils/budgetPlanUtils';
 
 
 
@@ -136,6 +137,19 @@ const SummaryDashboard = () => {
   // Local state for group by selection
   const [groupBy, setGroupBy] = useState('daily');
 
+  // Plan Your Week: week total selected by default; day click drives LIO scope
+  const [selectedPlanScope, setSelectedPlanScope] = useState({ type: 'week' });
+
+  useEffect(() => {
+    setSelectedPlanScope({ type: 'week' });
+  }, [calendarDateRange?.[0]?.format?.('YYYY-MM-DD'), calendarDateRange?.[1]?.format?.('YYYY-MM-DD'), selectedLocationId]);
+
+  useEffect(() => {
+    const onViewWeek = () => setSelectedPlanScope({ type: 'week' });
+    window.addEventListener('budget-plan-view-week', onViewWeek);
+    return () => window.removeEventListener('budget-plan-view-week', onViewWeek);
+  }, []);
+
   // Modal states
   const [isSalesModalVisible, setIsSalesModalVisible] = useState(false);
   const [hasManuallyClosedModal, setHasManuallyClosedModal] = useState(false);
@@ -202,6 +216,38 @@ const SummaryDashboard = () => {
       return salesBudget > 0;
     });
   }, [dashboardSummaryData, getSummaryEntries]);
+
+  // Prefill Edit Plan modal Budget Sales from the same daily summary the table shows.
+  const selectedWeekDataForEdit = useMemo(() => {
+    if (calendarDateRange && calendarDateRange.length === 2) {
+      return (
+        buildWeekDataForSalesModal(
+          calendarDateRange[0],
+          calendarDateRange[1],
+          dashboardSummaryData
+        ) || {
+          startDate: calendarDateRange[0].format('YYYY-MM-DD'),
+          endDate: calendarDateRange[1].format('YYYY-MM-DD'),
+          weekNumber: calendarDateRange[0].week(),
+          dailyData: [],
+        }
+      );
+    }
+    const currentWeekStart = dayjs().startOf('week');
+    const currentWeekEnd = dayjs().endOf('week');
+    return (
+      buildWeekDataForSalesModal(
+        currentWeekStart,
+        currentWeekEnd,
+        dashboardSummaryData
+      ) || {
+        startDate: currentWeekStart.format('YYYY-MM-DD'),
+        endDate: currentWeekEnd.format('YYYY-MM-DD'),
+        weekNumber: currentWeekStart.week(),
+        dailyData: [],
+      }
+    );
+  }, [calendarDateRange, dashboardSummaryData]);
 
   // Use refs to prevent infinite loops and duplicate modals
   const [isInitialized, setIsInitialized] = useState(false);
@@ -418,11 +464,12 @@ const SummaryDashboard = () => {
       // Step 1: Fetch dashboard summary and check if selected week has data
       const summaryResponse = await fetchDashboardSummary(startDate, endDate, groupBy);
       
-      // Check if selected week has valid data
-      const hasData = getSummaryEntries(summaryResponse).length > 0;
-      
-      // If week has data, proceed normally (no modals)
-      if (hasData) {
+      // Week already has budgeted sales — show table, never offer Auto/LIO.
+      const hasBudgetData = getSummaryEntries(summaryResponse).some((entry) => {
+        const salesBudget = parseFloat(entry?.sales_budget ?? entry?.salesBudget ?? 0) || 0;
+        return salesBudget > 0;
+      });
+      if (hasBudgetData) {
         isProcessingWeek.current = null;
         return;
       }
@@ -461,8 +508,11 @@ const SummaryDashboard = () => {
   // New: Week Picker change handler (single week selection like Enter Weekly Data)
   const handleWeekPickerChange = useCallback(async (date) => {
     if (!date) return;
-    const start = dayjs(date).startOf('week');
-    const end = dayjs(date).endOf('week');
+    const knownRange = weekStartKnown
+      ? weekRangeForKnownStart(weekStartDay, date)
+      : null;
+    const start = knownRange ? dayjs(knownRange.start) : dayjs(date).startOf('week');
+    const end = knownRange ? dayjs(knownRange.end) : dayjs(date).endOf('week');
 
     
     setWeekPickerValue(date);
@@ -470,7 +520,7 @@ const SummaryDashboard = () => {
     
     // Process week selection (checks for data first, then weekly average)
     await processWeekSelection(start, end);
-  }, [processWeekSelection]);
+  }, [processWeekSelection, weekStartDay, weekStartKnown]);
 
   // Handle group by selection
   const handleGroupByChange = useCallback((groupByValue) => {
@@ -526,7 +576,9 @@ const SummaryDashboard = () => {
 
     message.success('Sales data added successfully! 🎉');
     markPopupAsShown();
-    navigate('/dashboard/budget');
+    if (location.pathname !== '/dashboard/budget') {
+      navigate('/dashboard/budget');
+    }
   };
 
   const handleFlashMessageButtonClick = () => {
@@ -705,12 +757,12 @@ const SummaryDashboard = () => {
         setIsManuallyTriggered(false); // Mark as automatically triggered (for future use)
       }
       // Flash message is now controlled by the hook - no need to manually manage it
-      // Ensure modal is closed when we have valid data
-      if (hasValidData() && isSalesModalVisible) {
+      // Auto-opened empty-week modal can close once data lands — never force-close Edit Plan.
+      if (hasValidData() && isSalesModalVisible && !isManuallyTriggered) {
         setIsSalesModalVisible(false);
       }
     }
-  }, [dashboardSummaryData, summaryLoading, hasValidData, groupBy, isWeeklyAverageDataPopupVisible, calendarDateRange]);
+  }, [dashboardSummaryData, summaryLoading, hasValidData, groupBy, isWeeklyAverageDataPopupVisible, calendarDateRange, isSalesModalVisible, isManuallyTriggered]);
 
 
 
@@ -795,7 +847,7 @@ const SummaryDashboard = () => {
             <div className="flex-1">
               <div className="flex items-center gap-2 mb-2">
                 <h1 className="text-3xl font-bold text-orange-600">
-                  Weekly Budgeted Dashboard
+                  Plan Your Week
                 </h1>
                 <button
                   onClick={() => {
@@ -805,13 +857,13 @@ const SummaryDashboard = () => {
                   }}
                   className="text-orange-600 hover:text-orange-700 transition-colors"
                   title="Watch tutorial video"
-                  aria-label="Info about Weekly Budgeted Dashboard"
+                  aria-label="Info about Plan Your Week"
                 >
                   <InfoCircleOutlined className="text-lg" />
                 </button>
               </div>
               <p className="text-gray-600 text-lg">
-              Your weekly budget is ready, along with your estimated profit or loss. Use it as a guide to plan your week, schedule your team, and stay on top of inventory
+                Start with sales. Plan what you can spend. See what you could keep.
               </p>
             </div>
             
@@ -829,8 +881,7 @@ const SummaryDashboard = () => {
                     if (!value) return 'Select week';
                     const start = dayjs(value).startOf('week');
                     const end = dayjs(value).endOf('week');
-                    const wk = dayjs(value).week();
-                    return `Week ${wk} (${start.format('MMM DD')} - ${end.format('MMM DD')})`;
+                    return `${start.format('MMM D')} – ${end.format('MMM D, YYYY')}`;
                   }}
                 />
               ) : (
@@ -1044,20 +1095,11 @@ const SummaryDashboard = () => {
               </Card>
             ) : (
               <>
-                <BudgetLioAnalysisCard
-                  startDate={calendarDateRange?.[0]?.format('YYYY-MM-DD')}
-                  endDate={calendarDateRange?.[1]?.format('YYYY-MM-DD')}
-                />
-                <BudgetDashboard
-                  dashboardData={dashboardSummaryData}
-                  loading={summaryLoading}
-                  error={summaryError}
-                  startDate={calendarDateRange?.[0]?.format('YYYY-MM-DD')}
-                  endDate={calendarDateRange?.[1]?.format('YYYY-MM-DD')}
-                  onEditData={() => {
-                    // Budget editing should route to the Budget screen (not Close Out Your Day).
-                    navigate('/dashboard/budget');
-                  }}
+                <PlanYourWeekSummary
+                  dashboardSummaryData={dashboardSummaryData}
+                  restaurantGoals={restaurantGoals}
+                  canEdit={canCreateBudget}
+                  onAdjustSales={handleShowSalesModal}
                 />
                 {groupBy === 'week' ? (
                   <WeeklySummaryTable
@@ -1066,12 +1108,14 @@ const SummaryDashboard = () => {
                     error={summaryError}
                   />
                 ) : (
-                  <SummaryTableDashboard
+                  <DailySpendingPlanTable
                     dashboardSummaryData={dashboardSummaryData}
+                    restaurantGoals={restaurantGoals}
                     loading={summaryLoading}
                     error={summaryError}
-                    groupBy={groupBy}
-                    viewMode={groupBy === 'month' ? 'monthly' : groupBy === 'week' ? 'weekly' : 'daily'}
+                    selectedScope={selectedPlanScope}
+                    onSelectScope={setSelectedPlanScope}
+                    onEditPlan={handleShowSalesModal}
                     onDataRefresh={async () => {
                       if (calendarDateRange && calendarDateRange.length === 2) {
                         const startDate = calendarDateRange[0].format('YYYY-MM-DD');
@@ -1082,6 +1126,19 @@ const SummaryDashboard = () => {
                     onPrint={handlePrint}
                   />
                 )}
+                <BudgetPlanLioCard
+                  startDate={calendarDateRange?.[0]?.format('YYYY-MM-DD')}
+                  endDate={calendarDateRange?.[1]?.format('YYYY-MM-DD')}
+                  selectedScope={selectedPlanScope}
+                  onViewWeek={() => setSelectedPlanScope({ type: 'week' })}
+                  onApplied={async () => {
+                    if (calendarDateRange && calendarDateRange.length === 2) {
+                      const startDate = calendarDateRange[0].format('YYYY-MM-DD');
+                      const endDate = calendarDateRange[1].format('YYYY-MM-DD');
+                      await fetchSummaryData(startDate, endDate, groupBy);
+                    }
+                  }}
+                />
               </>
             )}
           </>
@@ -1102,8 +1159,9 @@ const SummaryDashboard = () => {
         onDataSaved={handleDataSaved}
         onWeekConfirmationProceed={async ({ startDate, endDate }) => {
           try {
-            // Only check weekly average for daily flow
+            // Auto/LIO is only for empty weeks — never after Edit Plan on a week that already has budget.
             if (!startDate || !endDate || groupBy !== 'daily') return;
+            if (hasBudgetForWeek()) return;
             const dateRangeKey = `${startDate}-${endDate}`;
             if (weeklyAverageModalShown.current === dateRangeKey) return;
 
@@ -1126,30 +1184,14 @@ const SummaryDashboard = () => {
             console.error('Error checking weekly average after week confirmation:', e);
           }
         }}
-        selectedWeekData={(() => {
-          // Always use the current calendar date range
-          if (calendarDateRange && calendarDateRange.length === 2) {
-            const weekData = {
-              startDate: calendarDateRange[0].format('YYYY-MM-DD'),
-              endDate: calendarDateRange[1].format('YYYY-MM-DD'),
-              weekNumber: calendarDateRange[0].week()
-            };
-            return weekData;
-          } else {
-            // Fallback to current week if no date range is selected
-            const currentWeekStart = dayjs().startOf('week');
-            const currentWeekEnd = dayjs().endOf('week');
-            const weekData = {
-              startDate: currentWeekStart.format('YYYY-MM-DD'),
-              endDate: currentWeekEnd.format('YYYY-MM-DD'),
-              weekNumber: currentWeekStart.week()
-            };
-            return weekData;
-          }
-        })()}
+        selectedWeekData={selectedWeekDataForEdit}
         autoOpenFromSummary={true}
         isManuallyTriggered={isManuallyTriggered}
-        onLetLioCreateBudget={canCreateBudget ? handleLetLioCreateBudget : undefined}
+        onLetLioCreateBudget={
+          canCreateBudget && !hasBudgetForWeek()
+            ? handleLetLioCreateBudget
+            : undefined
+        }
       />
 
       <FirstBudgetCreatedModal

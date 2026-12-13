@@ -74,22 +74,38 @@ function netSalesBreakdownTooltip(day) {
   );
 }
 
-function NetSalesActualCell({ amount, day, closed = false }) {
+function NetSalesActualCell({ amount, day, closed = false, budgetedSales = null }) {
   if (closed) {
     return <Text style={{ color: '#999', fontStyle: 'italic' }}>CLOSED</Text>;
   }
+  const net = Number(amount || 0);
+  const budget = Number(budgetedSales);
+  const hasBudget = Number.isFinite(budget) && budget > 0;
+  // Color vs budget like labor/variance: green when at or better than plan,
+  // red when worse. For sales, "better" = at/over the sales goal.
+  const isUnderBudget = hasBudget && net + 0.009 < budget;
+  const color = !hasBudget ? '#1890ff' : isUnderBudget ? '#d32f2f' : '#2e7d32';
+  const backgroundColor = !hasBudget ? '#f0f8ff' : isUnderBudget ? '#ffebee' : '#e8f5e8';
+  const borderBottom = !hasBudget
+    ? '1px dashed #91caff'
+    : isUnderBudget
+      ? '1px dashed #ef9a9a'
+      : '1px dashed #a5d6a7';
+
   return (
     <Tooltip title={netSalesBreakdownTooltip(day)} placement="topLeft">
       <Text
         style={{
-          backgroundColor: '#f0f8ff',
+          backgroundColor,
+          color,
           padding: '2px 6px',
           borderRadius: '3px',
           cursor: 'help',
-          borderBottom: '1px dashed #91caff',
+          borderBottom,
+          fontWeight: 600,
         }}
       >
-        ${Number(amount || 0).toFixed(2)}
+        ${net.toFixed(2)}
       </Text>
     </Tooltip>
   );
@@ -303,21 +319,10 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
   const providerList = displayProviders.length > 0 ? displayProviders : providers;
 
   // Update providers and sales channels when onboarding is ready for this location.
-  // - Same location still loading: keep current columns (do not apply reset defaults).
-  // - Location switched and not ready yet: clear optional channels so we never show
-  //   another location's Online / Third Party config.
+  // While not ready, keep the last known columns. Forcing online:false / empty
+  // providers here caused Close Day to stick on In-Store-only after a failed refresh.
   useEffect(() => {
     if (!onboardingReadyForLocation) {
-      const applied = lastAppliedOnboardingLocationRef.current;
-      const locationChanged =
-        applied != null &&
-        selectedLocationId != null &&
-        String(applied) !== String(selectedLocationId);
-      if (locationChanged || applied == null) {
-        setProviders([]);
-        setDisplayProviders([]);
-        setSalesChannelsConfig({ in_store: true, online: false, from_app: false });
-      }
       return;
     }
     const currentProviders = getProviders();
@@ -345,7 +350,9 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
 
     const onFocus = () => {
       if (!isMounted) return;
-      refreshOnboarding(true);
+      // Soft refresh on focus — avoid clobbering good columns when a forced
+      // reload fails or returns a days-only Sales Channels payload.
+      refreshOnboarding(!onboardingReadyForLocation);
     };
 
     const onLocationChanged = () => {
@@ -360,7 +367,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('growlio:location-changed', onLocationChanged);
     };
-  }, [loadExistingOnboardingData, selectedLocationId]);
+  }, [loadExistingOnboardingData, selectedLocationId, onboardingReadyForLocation]);
 
   // Function to check if a day should be closed based on restaurant goals.
   // API rule: days listed in restaurant_days are OPEN; missing days are CLOSED.
@@ -2380,9 +2387,18 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                   allSalesFields.push(providerKey);
                 });
                 const netSalesActualTotal = allSalesFields.reduce((sum, field) => sum + totals[field], 0);
+                const netUnderBudget =
+                  totals.budgetedSales > 0 &&
+                  netSalesActualTotal + 0.009 < totals.budgetedSales;
+                const netTotalColor =
+                  totals.budgetedSales > 0
+                    ? netUnderBudget
+                      ? '#d32f2f'
+                      : '#2e7d32'
+                    : '#1890ff';
 
-                // Calculate dynamic index for summary cells
-                let cellIndex = 3; // Start after Day (0), Date (1), and Budgeted Sales (2)
+                // After Day (0), Date (1), Budgeted Sales (2), Net Sales - Actual (3)
+                let cellIndex = 4;
 
                 return (
                   <Table.Summary.Row style={{ backgroundColor: '#fafafa', fontWeight: 'bold' }}>
@@ -2394,6 +2410,9 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                     </Table.Summary.Cell>
                     <Table.Summary.Cell index={2}>
                       <Text strong style={{ color: '#1890ff' }}>${Math.round(totals.budgetedSales)}</Text>
+                    </Table.Summary.Cell>
+                    <Table.Summary.Cell index={3}>
+                      <Text strong style={{ color: netTotalColor }}>${roundToCents(netSalesActualTotal)}</Text>
                     </Table.Summary.Cell>
                     {salesChannelsConfig.in_store && (
                       <Table.Summary.Cell index={cellIndex++}>
@@ -2419,9 +2438,6 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                         </Table.Summary.Cell>
                       );
                     })}
-                    <Table.Summary.Cell index={cellIndex++}>
-                      <Text strong style={{ color: '#1890ff' }}>${roundToCents(netSalesActualTotal)}</Text>
-                    </Table.Summary.Cell>
                     <Table.Summary.Cell index={cellIndex++}>
                       <Text strong style={{ color: '#1890ff' }}>{Math.round(totals.dailyTickets)}</Text>
                     </Table.Summary.Cell>
@@ -2527,6 +2543,43 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                       }}
                     />
                   )
+                },
+                {
+                  title: 'Net Sales - Actual',
+                  dataIndex: 'netSalesActual',
+                  key: 'netSalesActual',
+                  width: 180,
+                  render: (value, record) => {
+                    // Calculate the sum of actual sales for this day (including dynamic providers)
+                    // Only include enabled sales channels
+                    let calculatedNetSales = 0;
+                    
+                    if (salesChannelsConfig.in_store) {
+                      calculatedNetSales += parseFloat(record.actualSalesInStore) || 0;
+                    }
+                    if (salesChannelsConfig.from_app) {
+                      calculatedNetSales += parseFloat(record.actualSalesAppOnline) || 0;
+                    }
+                    if (salesChannelsConfig.online) {
+                      calculatedNetSales += parseFloat(record.actualSalesOnline) || 0;
+                    }
+
+                    // Add dynamic provider sales
+                    const providerSales = providerList.reduce((sum, provider) => {
+                      const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
+                      return sum + (parseFloat(record[providerKey]) || 0);
+                    }, 0);
+
+                    calculatedNetSales += providerSales;
+
+                    return (
+                      <NetSalesActualCell
+                        amount={calculatedNetSales}
+                        day={record}
+                        budgetedSales={record.budgetedSales}
+                      />
+                    );
+                  }
                 },
                 ...(salesChannelsConfig.in_store ? [{
                   title: 'Actual Sales - In Store',
@@ -2641,39 +2694,6 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                     );
                   }
                 })),
-                {
-                  title: 'Net Sales - Actual',
-                  dataIndex: 'netSalesActual',
-                  key: 'netSalesActual',
-                  width: 180,
-                  render: (value, record) => {
-                    // Calculate the sum of actual sales for this day (including dynamic providers)
-                    // Only include enabled sales channels
-                    let calculatedNetSales = 0;
-                    
-                    if (salesChannelsConfig.in_store) {
-                      calculatedNetSales += parseFloat(record.actualSalesInStore) || 0;
-                    }
-                    if (salesChannelsConfig.from_app) {
-                      calculatedNetSales += parseFloat(record.actualSalesAppOnline) || 0;
-                    }
-                    if (salesChannelsConfig.online) {
-                      calculatedNetSales += parseFloat(record.actualSalesOnline) || 0;
-                    }
-
-                    // Add dynamic provider sales
-                    const providerSales = providerList.reduce((sum, provider) => {
-                      const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-                      return sum + (parseFloat(record[providerKey]) || 0);
-                    }, 0);
-
-                    calculatedNetSales += providerSales;
-
-                    return (
-                      <NetSalesActualCell amount={calculatedNetSales} day={record} />
-                    );
-                  }
-                },
                 {
                   title: (
                     <div className="flex items-center gap-2">
@@ -2989,9 +3009,18 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                               allSalesFields.push(providerKey);
                             });
                             const netSalesActualTotal = allSalesFields.reduce((sum, field) => sum + totals[field], 0);
+                            const netUnderBudget =
+                              totals.budgetedSales > 0 &&
+                              netSalesActualTotal + 0.009 < totals.budgetedSales;
+                            const netTotalColor =
+                              totals.budgetedSales > 0
+                                ? netUnderBudget
+                                  ? '#d32f2f'
+                                  : '#2e7d32'
+                                : '#1890ff';
 
-                            // Calculate dynamic index for summary cells
-                            let cellIndex = 2; // Start after Day (0) and Budgeted Sales (1)
+                            // After Day (0), Budgeted Sales (1), Net Sales - Actual (2)
+                            let cellIndex = 3;
 
                             return (
                               <Table.Summary.Row style={{ backgroundColor: '#fafafa', fontWeight: 'bold' }}>
@@ -3001,6 +3030,9 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
 
                                 <Table.Summary.Cell index={1}>
                                   <Text strong style={{ color: '#1890ff' }}>${Math.round(totals.budgetedSales)}</Text>
+                                </Table.Summary.Cell>
+                                <Table.Summary.Cell index={2}>
+                                  <Text strong style={{ color: netTotalColor }}>${roundToCents(netSalesActualTotal)}</Text>
                                 </Table.Summary.Cell>
                                 {salesChannelsConfig.in_store && (
                                   <Table.Summary.Cell index={cellIndex++}>
@@ -3026,9 +3058,6 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                                     </Table.Summary.Cell>
                                   );
                                 })}
-                                <Table.Summary.Cell index={cellIndex++}>
-                                  <Text strong style={{ color: '#1890ff' }}>${roundToCents(netSalesActualTotal)}</Text>
-                                </Table.Summary.Cell>
                                 <Table.Summary.Cell index={cellIndex++}>
                                   <Text strong style={{ color: '#1890ff' }}>{Math.round(totals.dailyTickets)}</Text>
                                 </Table.Summary.Cell>
@@ -3090,6 +3119,46 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                                 return <Text>${(parseFloat(value) || 0).toFixed(2)}</Text>;
                               }
                             },
+                            {
+                              title: 'Net Sales - Actual',
+                              dataIndex: 'netSalesActual',
+                              key: 'netSalesActual',
+                              width: 150,
+                              render: (value, record) => {
+                                if (record.restaurant_open === 0) {
+                                  return <NetSalesActualCell closed day={record} />;
+                                }
+                                // Calculate the sum of actual sales for this day (including dynamic providers)
+                                // Only include enabled sales channels
+                                let calculatedNetSales = 0;
+                                
+                                if (salesChannelsConfig.in_store) {
+                                  calculatedNetSales += parseFloat(record.actualSalesInStore) || 0;
+                                }
+                                if (salesChannelsConfig.from_app) {
+                                  calculatedNetSales += parseFloat(record.actualSalesAppOnline) || 0;
+                                }
+                                if (salesChannelsConfig.online) {
+                                  calculatedNetSales += parseFloat(record.actualSalesOnline) || 0;
+                                }
+
+                                // Add dynamic provider sales
+                                const providerSales = providers.reduce((sum, provider) => {
+                                  const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
+                                  return sum + (parseFloat(record[providerKey]) || 0);
+                                }, 0);
+
+                                calculatedNetSales += providerSales;
+
+                                return (
+                                  <NetSalesActualCell
+                                    amount={calculatedNetSales}
+                                    day={record}
+                                    budgetedSales={record.budgetedSales}
+                                  />
+                                );
+                              }
+                            },
                             ...(salesChannelsConfig.in_store ? [{
                               title: 'Actual Sales - In Store',
                               dataIndex: 'actualSalesInStore',
@@ -3139,42 +3208,6 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                                 return <Text style={{ backgroundColor: '#f0f8ff', padding: '2px 6px', borderRadius: '3px' }}>${(parseFloat(value) || 0).toFixed(2)}</Text>;
                               }
                             })),
-                            {
-                              title: 'Net Sales - Actual',
-                              dataIndex: 'netSalesActual',
-                              key: 'netSalesActual',
-                              width: 150,
-                              render: (value, record) => {
-                                if (record.restaurant_open === 0) {
-                                  return <NetSalesActualCell closed day={record} />;
-                                }
-                                // Calculate the sum of actual sales for this day (including dynamic providers)
-                                // Only include enabled sales channels
-                                let calculatedNetSales = 0;
-                                
-                                if (salesChannelsConfig.in_store) {
-                                  calculatedNetSales += parseFloat(record.actualSalesInStore) || 0;
-                                }
-                                if (salesChannelsConfig.from_app) {
-                                  calculatedNetSales += parseFloat(record.actualSalesAppOnline) || 0;
-                                }
-                                if (salesChannelsConfig.online) {
-                                  calculatedNetSales += parseFloat(record.actualSalesOnline) || 0;
-                                }
-
-                                // Add dynamic provider sales
-                                const providerSales = providers.reduce((sum, provider) => {
-                                  const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-                                  return sum + (parseFloat(record[providerKey]) || 0);
-                                }, 0);
-
-                                calculatedNetSales += providerSales;
-
-                                return (
-                                  <NetSalesActualCell amount={calculatedNetSales} day={record} />
-                                );
-                              }
-                            },
                             {
                               title: (
                                 <div className="flex items-center gap-2">

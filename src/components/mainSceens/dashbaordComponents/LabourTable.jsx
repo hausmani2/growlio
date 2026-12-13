@@ -36,7 +36,8 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
   const [weeklyData, setWeeklyData] = useState([]);
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [editingWeek, setEditingWeek] = useState(null);
-  const [hourlyRate] = useState(15);
+  // Last-resort fallback only; prefer API / dashboard / Setup rate.
+  const [hourlyRate] = useState(0);
   const [dataNotFound, setDataNotFound] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -136,9 +137,12 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
       
       setIsLoadingAvgRate(true);
       
-      // Fetch average hourly rate from API
-      const avgRate = await fetchAverageHourlyRate(null, weekStart);
-      
+      // Fetch average hourly rate from API (response is an object, not a bare number)
+      const avgRatePayload = await fetchAverageHourlyRate(null, weekStart);
+      const avgRate = parseFloat(
+        avgRatePayload?.average_hourly_rate ?? avgRatePayload ?? 0
+      );
+
       if (avgRate && avgRate > 0) {
         setApiAverageHourlyRate(avgRate);
         lastFetchedWeekRef.current = weekStart; // Mark this week as fetched
@@ -960,6 +964,15 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
                   style={{ backgroundColor: '#e6e6e6', color: '#1a6fb5', borderColor: '#bfbfbf', opacity: 1, WebkitTextFillColor: '#1a6fb5', cursor: 'default' }}
                 />
               </div>
+              <div className="w-full">
+                <Text strong style={{ color: '#434343', fontSize: '13px' }}>Total Budget Labor $</Text>
+                <Input
+                  value={`$${Math.round(weekFormData.dailyData.reduce((sum, day) => sum + (parseFloat(day.budgetedLaborDollars) || 0), 0))}`}
+                  className="mt-1"
+                  disabled
+                  style={{ backgroundColor: '#e6e6e6', color: '#1a6fb5', borderColor: '#bfbfbf', opacity: 1, WebkitTextFillColor: '#1a6fb5', cursor: 'default' }}
+                />
+              </div>
               {getLaborRecordMethod() !== 'cost-only' && (
                 <div className="w-full">
                   <Text strong style={{ color: '#434343', fontSize: '13px' }}>Total Labor Hours - Actual</Text>
@@ -971,15 +984,6 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
                   />
                 </div>
               )}
-              <div className="w-full">
-                <Text strong style={{ color: '#434343', fontSize: '13px' }}>Total Budgeted Labor $</Text>
-                <Input
-                  value={`$${Math.round(weekFormData.dailyData.reduce((sum, day) => sum + (parseFloat(day.budgetedLaborDollars) || 0), 0))}`}
-                  className="mt-1"
-                  disabled
-                  style={{ backgroundColor: '#e6e6e6', color: '#1a6fb5', borderColor: '#bfbfbf', opacity: 1, WebkitTextFillColor: '#1a6fb5', cursor: 'default' }}
-                />
-              </div>
               {getLaborRecordMethod() !== 'hours-only' && (
                 <div className="w-full">
                   <Text strong style={{ color: '#434343', fontSize: '13px' }}>Total Actual Labor $</Text>
@@ -1723,6 +1727,16 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
                     style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
                   />
                 </div>
+
+                <div>
+                  <Text strong className="text-sm sm:text-base">Budget Labor $:</Text>
+                  <Input
+                    value={`$${weeklyData.length > 0 ? weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.budgetedLaborDollars) || 0), 0).toFixed(2) : '0.00'}`}
+                    className="mt-1"
+                    disabled
+                    style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
+                  />
+                </div>
                 
                 {/* Conditionally show Labor Hours - Actual based on labor_record_method */}
                 {getLaborRecordMethod() !== 'cost-only' && (
@@ -1749,16 +1763,6 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
                     />
                   </div>
                 )}
-                
-                <div>
-                  <Text strong className="text-sm sm:text-base">Budgeted Labor $:</Text>
-                  <Input
-                    value={`$${weeklyData.length > 0 ? weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.budgetedLaborDollars) || 0), 0).toFixed(2) : '0.00'}`}
-                    className="mt-1"
-                    disabled
-                    style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                  />
-                </div>
                 
                 {/* Conditionally show Actual Labor $ based on labor_record_method */}
                 {getLaborRecordMethod() !== 'hours-only' && (

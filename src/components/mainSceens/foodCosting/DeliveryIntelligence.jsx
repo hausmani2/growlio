@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Drawer, Input, InputNumber, Modal, Select, Spin, Tag, message } from 'antd';
+import { Alert, Button, Card, Collapse, Drawer, Input, InputNumber, Modal, Select, Spin, Tag, message } from 'antd';
 import lioMascot from '../../../assets/pngs/lio-mascot.png';
 import {
   fetchDeliveryIntelligence,
@@ -14,9 +14,10 @@ const money = (value) => {
   if (value == null || value === '') return '—';
   const amount = Number(value);
   if (!Number.isFinite(amount)) return '—';
-  const [whole, fraction = ''] = Math.abs(amount).toFixed(4).replace(/0+$/, '').replace(/\.$/, '').split('.');
-  const decimals = (fraction || '').padEnd(2, '0');
-  const text = `${Number(whole).toLocaleString('en-US')}.${decimals}`;
+  const text = Math.abs(amount).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
   return amount < 0 ? `-$${text}` : `$${text}`;
 };
 
@@ -132,30 +133,26 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
                 {
                   name: 'Commission',
                   rate: String(Number(draft.commission || 0) / 100),
-                  base: draft.commissionBase,
+                  base: draft.commissionBase || 'selling_price',
                 },
               ],
-              fixed_fees: draft.fixedFee
-                ? [{ name: 'Fixed fee', amount: String(draft.fixedFee) }]
-                : [],
-              processing_rate: String(Number(draft.processingRate || 0) / 100),
-              processing_base: draft.processingBase,
-              processing_base_amount: draft.processingBaseAmount,
-              processing_fixed: draft.processingFixed || '0',
+              fixed_fees: [],
+              processing_rate: '0',
+              processing_base: 'selling_price',
+              processing_fixed: '0',
             },
-            labor_model: draft.laborModel,
-            labor_minutes: draft.laborMinutes,
-            labor_wage: draft.laborWage,
+            labor_model: 'allocated',
             labor_allocated: draft.laborAllocated,
-            packaging_in_cogs: draft.packagingInCogs,
-            extra_packaging: draft.extraPackaging || '0',
-            promotion_cost: draft.promotion || '0',
-            refund_cost: draft.refund || '0',
-            other_variable: draft.other || '0',
+            labor_wage: draft.laborWage,
+            labor_minutes: draft.laborMinutes,
+            packaging_in_cogs: true,
+            extra_packaging: '0',
+            promotion_cost: '0',
+            refund_cost: '0',
+            other_variable: '0',
             target_margin_pct: draft.target,
             platform_sales: draft.platformSales,
             sales_source: 'user_entered',
-            expected_monthly_orders: draft.expectedOrders,
             mix_source: draft.mixSource,
             items: (draft.items || []).filter((item) => item.selling_price != null).map((item) => ({
               menu_item_id: item.menu_item_id,
@@ -166,7 +163,7 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
           },
         ],
       });
-      message.success('Delivery assumptions saved.');
+      message.success('Delivery costs saved.');
       await load(selected);
     } catch (error) {
       message.error(error?.response?.data?.error || 'Could not save delivery assumptions.');
@@ -435,25 +432,6 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
           )}
         </Card>
 
-        <Card className="shadow-sm border border-gray-100" title="Delivery profit simulator">
-          <p className="mt-0 text-sm text-gray-500">
-            A price change keeps food cost dollars the same. A portion change recalculates them.
-          </p>
-          {platform ? (
-            <Simulator platform={platform} projection={projection} setProjection={setProjection} />
-          ) : null}
-        </Card>
-
-        <StatementCard
-          platforms={report?.platforms || []}
-          selected={selected}
-          statements={report?.statements || []}
-          onUploaded={(data) => {
-            setReport(data);
-            setSelected((data.platforms || []).filter((row) => row.included !== false).map((row) => row.key));
-          }}
-        />
-
         <Card id="delivery-costs" className="shadow-sm border border-gray-100" title="Enter delivery costs">
           <div className="mb-4 flex flex-wrap gap-2">
             {(report?.platforms || []).map((row) => (
@@ -475,6 +453,41 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
           </div>
           {draft ? <AssumptionForm draft={draft} setDraft={setDraft} onSave={saveSetup} saving={saving} /> : null}
         </Card>
+
+        <Collapse
+          className="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm"
+          items={[
+            {
+              key: 'statement',
+              label: 'Upload platform statement (optional)',
+              children: (
+                <StatementCard
+                  platforms={report?.platforms || []}
+                  selected={selected}
+                  statements={report?.statements || []}
+                  onUploaded={(data) => {
+                    setReport(data);
+                    setSelected(
+                      (data.platforms || [])
+                        .filter((row) => row.included !== false)
+                        .map((row) => row.key)
+                    );
+                  }}
+                  embedded
+                />
+              ),
+            },
+            {
+              key: 'simulator',
+              label: 'Delivery profit simulator (advanced)',
+              children: platform ? (
+                <Simulator platform={platform} projection={projection} setProjection={setProjection} />
+              ) : (
+                <p className="m-0 text-sm text-gray-500">Select a platform above to simulate a price change.</p>
+              ),
+            },
+          ]}
+        />
 
         <Drawer
           title={detail ? `${detail.menu_item_name} · ${detail.platform_name}` : 'Recommendation'}
@@ -777,26 +790,27 @@ const Simulator = ({ platform, projection, setProjection }) => {
 const assumptionDraft = (platform) => {
   const fee = platform?.assumptions?.fee_rule?.percentage_fees?.[0];
   const assumptions = platform?.assumptions || {};
+  const setupPct =
+    assumptions.setup_commission_pct != null && assumptions.setup_commission_pct !== ''
+      ? Number(assumptions.setup_commission_pct)
+      : null;
+  const commission =
+    fee?.rate != null && fee.rate !== ''
+      ? Number(fee.rate) * 100
+      : setupPct;
   return {
-    commission: fee?.rate != null ? Number(fee.rate) * 100 : null,
+    commission: Number.isFinite(commission) ? Number(commission.toFixed(1)) : null,
     commissionBase: fee?.base || 'selling_price',
-    fixedFee: assumptions.fee_rule?.fixed_fees?.[0]?.amount || null,
-    processingRate: assumptions.fee_rule?.processing_rate != null ? Number(assumptions.fee_rule.processing_rate) * 100 : null,
-    processingBase: assumptions.fee_rule?.processing_base || 'selling_price',
-    processingBaseAmount: assumptions.fee_rule?.processing_base_amount,
-    processingFixed: assumptions.fee_rule?.processing_fixed,
+    feesFromSetup: Boolean(assumptions.fees_from_setup),
+    setupCommissionPct: setupPct,
     laborModel: assumptions.labor_model || 'allocated',
     laborMinutes: assumptions.labor_minutes,
     laborWage: assumptions.labor_wage,
     laborAllocated: assumptions.labor_allocated,
-    packagingInCogs: assumptions.packaging_in_cogs !== false,
-    extraPackaging: assumptions.extra_packaging,
-    promotion: assumptions.promotion_cost,
-    refund: assumptions.refund_cost,
-    other: assumptions.other_variable,
+    laborFromSetup: Boolean(assumptions.labor_from_setup),
+    packagingInCogs: true,
     target: assumptions.target_margin_pct,
     platformSales: assumptions.platform_sales,
-    expectedOrders: assumptions.expected_monthly_orders,
     mixSource: !assumptions.mix_source || assumptions.mix_source === 'none' || assumptions.mix_source === 'verified'
       ? 'user_entered'
       : assumptions.mix_source,
@@ -811,115 +825,74 @@ const assumptionDraft = (platform) => {
 
 const AssumptionForm = ({ draft, setDraft, onSave, saving }) => {
   const set = (key, value) => setDraft({ ...draft, [key]: value });
+  const commissionLabel =
+    draft.setupCommissionPct != null
+      ? `${Number(draft.setupCommissionPct).toFixed(1)}%`
+      : draft.commission != null
+        ? `${Number(draft.commission).toFixed(1)}%`
+        : '—';
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 xl:grid-cols-2">
-        <FormSection title="Platform fees">
-          <Field label="Commission %">
-            <InputNumber className="w-full" min={0} max={100} value={draft.commission} onChange={(value) => set('commission', value)} />
-          </Field>
-          <Field label="Commission base">
-            <Select
-              className="w-full"
-              value={draft.commissionBase}
-              options={[
-                { value: 'selling_price', label: 'Platform selling price' },
-                { value: 'subtotal_before_discounts', label: 'Subtotal before discounts' },
-                { value: 'user_entered', label: 'User-entered base' },
-              ]}
-              onChange={(value) => set('commissionBase', value)}
-            />
-          </Field>
-          <Field label="Fixed fee per order">
-            <InputNumber className="w-full" min={0} prefix="$" value={draft.fixedFee} onChange={(value) => set('fixedFee', value)} />
-          </Field>
-          <Field label="Processing %">
-            <InputNumber className="w-full" min={0} value={draft.processingRate} onChange={(value) => set('processingRate', value)} />
-          </Field>
-          <Field label="Processing base">
-            <Select
-              className="w-full"
-              value={draft.processingBase}
-              options={[
-                { value: 'selling_price', label: 'Platform selling price' },
-                { value: 'user_entered', label: 'Fixed dollar base' },
-              ]}
-              onChange={(value) => set('processingBase', value)}
-            />
-          </Field>
-          <Field label="Processing fixed charge">
-            <InputNumber className="w-full" min={0} prefix="$" value={draft.processingFixed} onChange={(value) => set('processingFixed', value)} />
-          </Field>
-        </FormSection>
-        <FormSection title="Labor, sales, and target">
-          <Field label="Labor model">
-            <Select
-              className="w-full"
-              value={draft.laborModel}
-              options={[
-                { value: 'allocated', label: 'Allocated dollars per order' },
-                { value: 'incremental', label: 'Incremental minutes × wage' },
-              ]}
-              onChange={(value) => set('laborModel', value)}
-            />
-          </Field>
-          {draft.laborModel === 'incremental' ? (
-            <>
-              <Field label="Minutes">
-                <InputNumber className="w-full" min={0} value={draft.laborMinutes} onChange={(value) => set('laborMinutes', value)} />
-              </Field>
-              <Field label="Loaded wage / hour">
-                <InputNumber className="w-full" min={0} prefix="$" value={draft.laborWage} onChange={(value) => set('laborWage', value)} />
-              </Field>
-            </>
-          ) : (
-            <Field label="Allocated labor / order">
-              <InputNumber className="w-full" min={0} prefix="$" value={draft.laborAllocated} onChange={(value) => set('laborAllocated', value)} />
-            </Field>
-          )}
-          <Field label="Target margin %">
-            <InputNumber className="w-full" value={draft.target} onChange={(value) => set('target', value)} />
-          </Field>
-          <Field label="Platform sales">
-            <InputNumber className="w-full" min={0} prefix="$" value={draft.platformSales} onChange={(value) => set('platformSales', value)} />
-          </Field>
-          <Field label="Promotions / order">
-            <InputNumber className="w-full" min={0} prefix="$" value={draft.promotion} onChange={(value) => set('promotion', value)} />
-          </Field>
-          <Field label="Refunds / order">
-            <InputNumber className="w-full" min={0} prefix="$" value={draft.refund} onChange={(value) => set('refund', value)} />
-          </Field>
-          <Field label="Extra packaging / order">
-            <InputNumber className="w-full" min={0} prefix="$" value={draft.extraPackaging} onChange={(value) => set('extraPackaging', value)} />
-          </Field>
-          <Field label="Other costs / order">
-            <InputNumber className="w-full" min={0} prefix="$" value={draft.other} onChange={(value) => set('other', value)} />
-          </Field>
-          <Field label="Platform order total">
-            <InputNumber className="w-full" min={0} value={draft.expectedOrders} onChange={(value) => set('expectedOrders', value)} />
-          </Field>
-          <p className="m-0 text-xs text-gray-500 sm:col-span-2">
-            The platform total is not copied onto each item. Enter orders on the item row. Monthly and annual savings use that item count.
-          </p>
-          <Field label="Item mix">
-            <Select
-              className="w-full"
-              value={draft.mixSource}
-              options={[
-                { value: 'user_entered', label: 'User-entered mix' },
-                { value: 'pos_proxy', label: 'Estimated using overall menu sales mix' },
-              ]}
-              onChange={(value) => set('mixSource', value)}
-            />
-          </Field>
-        </FormSection>
+      <Alert
+        type="info"
+        showIcon
+        message="Commission and labor come from setup"
+        description={
+          draft.feesFromSetup || draft.laborFromSetup
+            ? `Platform commission ${commissionLabel}${
+                draft.laborFromSetup ? ' · labor uses your average wage from Labor Information' : ''
+              }. Change those in restaurant setup if needed.`
+            : 'Add platforms and commissions in Third-Party Delivery setup, and wage in Labor Information.'
+        }
+      />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Target margin %">
+          <InputNumber
+            className="w-full"
+            min={0}
+            max={100}
+            precision={1}
+            value={draft.target}
+            onChange={(value) => set('target', value)}
+          />
+        </Field>
+        <Field label="Platform sales (optional)">
+          <InputNumber
+            className="w-full"
+            min={0}
+            prefix="$"
+            precision={2}
+            value={draft.platformSales}
+            onChange={(value) => set('platformSales', value)}
+          />
+        </Field>
+        <Field label="Labor $ / order">
+          <InputNumber
+            className="w-full"
+            min={0}
+            prefix="$"
+            precision={2}
+            value={draft.laborAllocated}
+            onChange={(value) => set('laborAllocated', value)}
+          />
+        </Field>
+        <Field label="Item mix">
+          <Select
+            className="w-full"
+            value={draft.mixSource}
+            options={[
+              { value: 'user_entered', label: 'Use prices & orders below' },
+              { value: 'pos_proxy', label: 'Estimate from overall menu mix' },
+            ]}
+            onChange={(value) => set('mixSource', value)}
+          />
+        </Field>
       </div>
-      <label className="flex items-center gap-2 rounded-xl border border-gray-100 bg-gray-50 px-4 py-3 text-sm text-gray-700">
-        <Checkbox checked={draft.packagingInCogs} onChange={(event) => set('packagingInCogs', event.target.checked)} />
-        Packaging is already inside the plate cost
-      </label>
       <div>
-        <p className="mb-2 text-sm font-semibold text-gray-900">Platform prices</p>
+        <p className="mb-1 text-sm font-semibold text-gray-900">Delivery prices</p>
+        <p className="mb-2 text-xs text-gray-500">
+          Enter each item’s delivery menu price. Order counts are optional until POS sync is available.
+        </p>
         <div className="max-h-80 overflow-auto rounded-xl border border-gray-100">
           <div className="sticky top-0 grid grid-cols-[minmax(0,1fr)_150px_130px] gap-2 bg-gray-50 px-3 py-2 text-xs font-medium uppercase tracking-wide text-gray-500">
             <span>Item</span>
@@ -933,6 +906,7 @@ const AssumptionForm = ({ draft, setDraft, onSave, saving }) => {
                 className="w-full"
                 min={0}
                 prefix="$"
+                precision={2}
                 placeholder="Price"
                 value={item.selling_price}
                 onChange={(value) => {
@@ -944,6 +918,7 @@ const AssumptionForm = ({ draft, setDraft, onSave, saving }) => {
               <InputNumber
                 className="w-full"
                 min={0}
+                precision={0}
                 placeholder="Orders"
                 value={item.order_count}
                 onChange={(value) => {
@@ -957,20 +932,13 @@ const AssumptionForm = ({ draft, setDraft, onSave, saving }) => {
         </div>
       </div>
       <Button type="primary" loading={saving} className="!bg-[#FF8132] border-none" onClick={onSave}>
-        Save delivery assumptions
+        Save delivery costs
       </Button>
     </div>
   );
 };
 
-const FormSection = ({ title, children }) => (
-  <div className="rounded-xl border border-gray-100 bg-gray-50 p-4">
-    <p className="mb-3 text-sm font-semibold text-gray-900">{title}</p>
-    <div className="grid gap-3 sm:grid-cols-2">{children}</div>
-  </div>
-);
-
-const StatementCard = ({ platforms, selected, statements, onUploaded }) => {
+const StatementCard = ({ platforms, selected, statements, onUploaded, embedded = false }) => {
   const [platformKey, setPlatformKey] = useState(platforms[0]?.key);
   const [periodStart, setPeriodStart] = useState('');
   const [periodEnd, setPeriodEnd] = useState('');
@@ -1033,11 +1001,10 @@ const StatementCard = ({ platforms, selected, statements, onUploaded }) => {
     }
   };
 
-  return (
-    <Card className="shadow-sm border border-gray-100" title="Platform statement">
-      <p className="mt-0 text-sm text-gray-500">
-        Upload a platform statement to replace the estimated item mix and to check sales against what you entered.
-        This does not connect the platform.
+  const body = (
+    <>
+      <p className={`${embedded ? 'mt-0' : 'mt-0'} text-sm text-gray-500`}>
+        Optional. Upload a statement to replace estimated item mix. This does not connect the platform.
       </p>
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.8fr)]">
         <div className="grid gap-3 sm:grid-cols-2">
@@ -1050,7 +1017,7 @@ const StatementCard = ({ platforms, selected, statements, onUploaded }) => {
             />
           </Field>
           <Field label="Statement sales">
-            <InputNumber className="w-full" min={0} prefix="$" value={salesTotal} onChange={setSalesTotal} />
+            <InputNumber className="w-full" min={0} prefix="$" precision={2} value={salesTotal} onChange={setSalesTotal} />
           </Field>
           <Field label="Period start">
             <Input type="date" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
@@ -1059,7 +1026,7 @@ const StatementCard = ({ platforms, selected, statements, onUploaded }) => {
             <Input type="date" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
           </Field>
           <Field label="Statement fees">
-            <InputNumber className="w-full" min={0} prefix="$" value={feeTotal} onChange={setFeeTotal} />
+            <InputNumber className="w-full" min={0} prefix="$" precision={2} value={feeTotal} onChange={setFeeTotal} />
           </Field>
         </div>
         <Field label="Item rows">
@@ -1129,6 +1096,13 @@ const StatementCard = ({ platforms, selected, statements, onUploaded }) => {
           ))}
         </div>
       ) : null}
+    </>
+  );
+
+  if (embedded) return body;
+  return (
+    <Card className="shadow-sm border border-gray-100" title="Platform statement">
+      {body}
     </Card>
   );
 };

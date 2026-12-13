@@ -54,3 +54,35 @@ export const remainingLioReviewsCopy = (featureUsage) => {
   const limit = Number(featureUsage.limit ?? 5);
   return `${remaining} of ${limit} free LIO reviews left this month.`;
 };
+
+export const fetchBudgetPlanRecommendations = async ({
+  startDate,
+  endDate,
+  scope = { type: 'week' },
+}) => {
+  const { restaurant_id, location_id } = withIds();
+  const res = await apiPost('/growlio_iq/budget-plan/recommendations/', {
+    restaurant_id,
+    location_id,
+    start_date: startDate,
+    end_date: endDate,
+    scope,
+  });
+  return res.data;
+};
+
+export const applyBudgetPlanRecommendation = async ({
+  startDate,
+  endDate,
+  recommendation,
+}) => {
+  const { restaurant_id, location_id } = withIds();
+  const res = await apiPost('/growlio_iq/budget-plan/apply/', {
+    restaurant_id,
+    location_id,
+    start_date: startDate,
+    end_date: endDate,
+    recommendation,
+  });
+  return res.data;
+};

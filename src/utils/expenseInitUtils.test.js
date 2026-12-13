@@ -9,6 +9,12 @@ import {
   isBrandAdFundField,
   FRANCHISE_ROYALTY_LABEL,
   FRANCHISE_BRAND_LABEL,
+  buildDefaultExpenseCategoryByName,
+  resolveExpenseCategory,
+  mergeMissingDefaultExpenseFields,
+  displayExpenseCategory,
+  isLaborExpenseCategory,
+  LABOR_CATEGORY_DISPLAY,
 } from './expenseInitUtils.js';
 
 const makeFranchiseField = ({ label, category, is_value_type }) => ({
@@ -300,5 +306,66 @@ describe('location switch / reset timing scenarios', () => {
       }),
       false
     );
+  });
+});
+
+describe('resolveExpenseCategory / mergeMissingDefaultExpenseFields', () => {
+  const defaults = [
+    { category: 'Labor', name: 'Owner Compensation', amount: 2000 },
+    { category: 'Labor', name: 'Payroll Taxes', amount: 8 },
+    { category: 'Payroll & Acct', name: 'Payroll & Acct', amount: 200 },
+    { category: 'Rent', name: 'Rent', amount: 2500 },
+  ];
+  const categoryByName = buildDefaultExpenseCategoryByName(defaults);
+
+  it('infers Labor / Payroll & Acct when saved category is missing or Other', () => {
+    assert.equal(
+      resolveExpenseCategory({ name: 'Payroll Taxes', category: 'Other' }, categoryByName),
+      'Labor'
+    );
+    assert.equal(
+      resolveExpenseCategory({ label: 'Payroll & Acct', category: '' }, categoryByName),
+      'Payroll & Acct'
+    );
+    assert.equal(
+      displayExpenseCategory('Labor'),
+      LABOR_CATEGORY_DISPLAY
+    );
+    assert.equal(isLaborExpenseCategory('Labor'), true);
+  });
+
+  it('merges missing default categories into a partial saved list without duplicating', () => {
+    const current = [
+      { id: 1, label: 'Rent', category: 'Other', value: '2500', is_active: true },
+    ];
+    const withCategory = current.map((field) => ({
+      ...field,
+      category: resolveExpenseCategory(field, categoryByName),
+    }));
+    assert.equal(withCategory[0].category, 'Rent');
+
+    const merged = mergeMissingDefaultExpenseFields(
+      withCategory,
+      defaults,
+      (expense, index) => ({
+        id: `d-${index}`,
+        label: expense.name,
+        category: expense.category,
+        is_active: false,
+      })
+    );
+
+    assert.equal(merged.length, 4);
+    assert.ok(merged.some((row) => row.label === 'Owner Compensation' && row.category === 'Labor'));
+    assert.ok(merged.some((row) => row.label === 'Payroll & Acct'));
+
+    const again = mergeMissingDefaultExpenseFields(
+      merged,
+      defaults,
+      () => {
+        throw new Error('should not create duplicates');
+      }
+    );
+    assert.equal(again.length, 4);
   });
 });

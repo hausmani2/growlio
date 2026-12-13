@@ -3,6 +3,7 @@ import { Alert, Button, Card, Spin, Tag, message } from 'antd';
 import {
   BulbOutlined,
   ExclamationCircleOutlined,
+  LineChartOutlined,
   ReloadOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
@@ -15,16 +16,9 @@ import {
   runGrowlioIQAnalysis,
 } from '../../services/growlioIqApi';
 
-const healthColor = (label) => {
-  const value = String(label || '').toLowerCase();
-  if (value.includes('healthy')) return 'success';
-  if (value.includes('critical')) return 'error';
-  return 'warning';
-};
-
 /**
  * Compact LIO budget feedback for the Budget screen.
- * Reuses Growlio IQ with focus=budget for the selected week.
+ * Budget Analysis = plan quality. Weekly Performance Check = actuals/pace.
  */
 const BudgetLioAnalysisCard = ({ startDate, endDate, autoRun = false }) => {
   const navigate = useNavigate();
@@ -34,7 +28,6 @@ const BudgetLioAnalysisCard = ({ startDate, endDate, autoRun = false }) => {
   const [analysis, setAnalysis] = useState(null);
   const [error, setError] = useState('');
   const pollRef = useRef(null);
-  const lastRangeRef = useRef('');
   const autoRanRef = useRef('');
 
   const rangeKey = useMemo(() => {
@@ -77,7 +70,6 @@ const BudgetLioAnalysisCard = ({ startDate, endDate, autoRun = false }) => {
     setRunning(true);
     setError('');
     setAnalysis(null);
-    lastRangeRef.current = rangeKey;
 
     try {
       const start = await runGrowlioIQAnalysis({
@@ -120,12 +112,10 @@ const BudgetLioAnalysisCard = ({ startDate, endDate, autoRun = false }) => {
     lockFeature,
     locked,
     navigate,
-    rangeKey,
     startDate,
     stopPoll,
   ]);
 
-  // Only auto-run when the parent explicitly opts in, and never on Lite quota.
   useEffect(() => {
     if (!autoRun || !unlimited || planLoading || !rangeKey) return;
     if (autoRanRef.current === rangeKey) return;
@@ -144,9 +134,27 @@ const BudgetLioAnalysisCard = ({ startDate, endDate, autoRun = false }) => {
     );
   }
 
-  const problems = (analysis?.problems || []).slice(0, 4);
-  const actions = (analysis?.action_plan || []).slice(0, 3);
   const authority = analysis?.metrics_snapshot?.budget_authority || null;
+  const glance =
+    analysis?.budget_at_a_glance ||
+    (analysis?.summary ? String(analysis.summary).split('What to review:')[0].replace(/^Your budget at a glance:\s*/i, '').trim() : '');
+  const whatToReview =
+    analysis?.what_to_review ||
+    (() => {
+      const text = String(analysis?.summary || '');
+      const match = text.match(/What to review:\s*(.*?)(?:\s*Sales goal:|$)/i);
+      return match?.[1]?.trim() || '';
+    })();
+  const salesGoalAssessment =
+    analysis?.sales_goal_assessment ||
+    (() => {
+      const text = String(analysis?.summary || '');
+      const match = text.match(/Sales goal:\s*(.*)$/i);
+      return match?.[1]?.trim() || '';
+    })();
+  const performance = analysis?.performance_check || null;
+  const performanceItems = Array.isArray(performance?.items) ? performance.items : [];
+  const reviewActions = (analysis?.action_plan || []).slice(0, 3);
 
   const formatMoney = (value) => {
     const n = Number(value);
@@ -170,8 +178,8 @@ const BudgetLioAnalysisCard = ({ startDate, endDate, autoRun = false }) => {
           <div>
             <h3 className="text-lg font-semibold m-0">LIO Budget Analysis</h3>
             <p className="text-sm text-gray-500 m-0">
-              This week’s budget plan ({periodLabel || 'selected week'}) — the same
-              Sales Goal, Labor Budget, COGS, and Operating Expense as the table below.
+              A check of this week’s budget plan ({periodLabel || 'selected week'}) —
+              not how the week is tracking so far.
             </p>
           </div>
         </div>
@@ -220,7 +228,7 @@ const BudgetLioAnalysisCard = ({ startDate, endDate, autoRun = false }) => {
         <div className="flex items-center gap-3 py-4">
           <Spin />
           <span className="text-gray-600 text-sm">
-            LIO is reviewing your budget for this week…
+            LIO is reviewing this week’s budget plan…
           </span>
         </div>
       ) : null}
@@ -241,66 +249,83 @@ const BudgetLioAnalysisCard = ({ startDate, endDate, autoRun = false }) => {
 
       {!running && !error && !analysis && !locked ? (
         <p className="text-gray-600 text-sm m-0">
-          Run analysis to get quick notes like high labor, overspending on specific
-          expenses, or where you’re ahead of budget.
+          Run analysis to review the sales goal, planned food/labor/opex/rent mix,
+          projected leftover margin, and assumptions worth checking.
         </p>
       ) : null}
 
       {analysis ? (
-        <div className="space-y-3">
-          <div className="rounded-lg border border-orange-100 bg-orange-50/80 p-3">
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <Tag color={healthColor(analysis.health_label)}>
-                {analysis.health_label || 'Budget review'}
-              </Tag>
-              {analysis.health_score != null ? (
-                <span className="text-sm font-semibold text-[#FF8132]">
-                  {analysis.health_score}/100
-                </span>
-              ) : null}
+        <div className="space-y-4">
+          <div className="rounded-lg border border-orange-100 bg-orange-50/80 p-3 space-y-3">
+            <div>
+              <p className="text-sm font-semibold text-gray-800 m-0 mb-1">
+                Your budget at a glance
+              </p>
+              <p className="text-gray-800 text-sm m-0 leading-relaxed">
+                {glance || analysis.summary}
+              </p>
             </div>
-            <p className="text-gray-800 text-sm m-0 leading-relaxed">
-              {analysis.summary}
-            </p>
+
+            {whatToReview ? (
+              <div>
+                <p className="text-sm font-semibold text-gray-800 m-0 mb-1 flex items-center gap-1.5">
+                  <ExclamationCircleOutlined className="text-[#FF8132]" />
+                  What to review
+                </p>
+                <p className="text-gray-700 text-sm m-0 leading-relaxed">{whatToReview}</p>
+              </div>
+            ) : null}
+
+            {salesGoalAssessment ? (
+              <div>
+                <p className="text-sm font-semibold text-gray-800 m-0 mb-1">Sales goal</p>
+                <p className="text-gray-700 text-sm m-0 leading-relaxed">
+                  {salesGoalAssessment}
+                </p>
+              </div>
+            ) : null}
           </div>
 
           {authority ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div className="rounded-lg border border-gray-100 bg-white p-3">
                 <p className="text-xs uppercase tracking-wide text-gray-500 m-0 mb-1">
-                  Labor budget this week
+                  Sales goal this week
                 </p>
                 <p className="text-sm text-gray-800 m-0">
-                  {formatMoney(authority.labour_budget)} (
-                  {formatPct(authority.labour_budget_pct_of_sales_goal)} of{' '}
-                  {formatMoney(authority.sales_budget)} sales goal)
+                  {formatMoney(authority.sales_budget)}
                 </p>
               </div>
               <div className="rounded-lg border border-gray-100 bg-white p-3">
                 <p className="text-xs uppercase tracking-wide text-gray-500 m-0 mb-1">
-                  Operating expense budget
+                  Planned cost mix
                 </p>
                 <p className="text-sm text-gray-800 m-0">
-                  {formatMoney(authority.operating_expense_budget)} (
-                  {formatPct(authority.operating_expense_budget_pct_of_sales_goal)} of
-                  sales goal)
+                  Food {formatPct(authority.food_cost_budget_pct_of_sales_goal)} · Labor{' '}
+                  {formatPct(authority.labour_budget_pct_of_sales_goal)} · OpEx ex-rent{' '}
+                  {formatPct(
+                    authority.operating_expense_excluding_rent_pct_of_sales_goal ??
+                      authority.operating_expense_budget_pct_of_sales_goal
+                  )}
+                  {authority.rent_configured
+                    ? ` · Rent ${formatPct(authority.rent_budget_pct_of_sales_goal)}`
+                    : ''}
                 </p>
               </div>
             </div>
           ) : null}
 
-          {problems.length > 0 ? (
-            <div className="space-y-2">
-              <p className="text-sm font-medium text-gray-700 m-0 flex items-center gap-1.5">
-                <ExclamationCircleOutlined className="text-red-500" />
-                What to watch
-              </p>
-              <ul className="m-0 pl-5 space-y-1.5">
-                {problems.map((item, idx) => (
+          {reviewActions.length > 0 ? (
+            <div className="space-y-1.5">
+              <p className="text-sm font-medium text-gray-700 m-0">Suggested budget changes</p>
+              <ul className="m-0 pl-5 space-y-1">
+                {reviewActions.map((item, idx) => (
                   <li key={idx} className="text-sm text-gray-700">
-                    <span className="font-medium">{item.title}</span>
-                    {item.explanation ? (
-                      <span className="text-gray-600"> — {item.explanation}</span>
+                    {item.action}
+                    {item.priority ? (
+                      <Tag className="ml-2" style={{ fontSize: 11 }}>
+                        {item.priority}
+                      </Tag>
                     ) : null}
                   </li>
                 ))}
@@ -308,17 +333,26 @@ const BudgetLioAnalysisCard = ({ startDate, endDate, autoRun = false }) => {
             </div>
           ) : null}
 
-          {actions.length > 0 ? (
-            <div className="space-y-1.5">
-              <p className="text-sm font-medium text-gray-700 m-0">Next steps</p>
-              <ul className="m-0 pl-5 space-y-1">
-                {actions.map((item, idx) => (
+          {performanceItems.length > 0 ? (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <div className="flex items-center gap-2">
+                <LineChartOutlined className="text-slate-600" />
+                <div>
+                  <p className="text-sm font-semibold text-gray-800 m-0">
+                    {performance?.title || 'Weekly Performance Check'}
+                  </p>
+                  <p className="text-xs text-gray-500 m-0">
+                    {performance?.summary ||
+                      'How this week is tracking against the plan — separate from the budget review above.'}
+                  </p>
+                </div>
+              </div>
+              <ul className="m-0 pl-5 space-y-1.5">
+                {performanceItems.map((item, idx) => (
                   <li key={idx} className="text-sm text-gray-700">
-                    {item.action}
-                    {item.priority ? (
-                      <Tag className="ml-2" style={{ fontSize: 11 }}>
-                        {item.priority}
-                      </Tag>
+                    <span className="font-medium">{item.title}</span>
+                    {item.explanation ? (
+                      <span className="text-gray-600"> — {item.explanation}</span>
                     ) : null}
                   </li>
                 ))}

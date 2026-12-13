@@ -386,12 +386,16 @@ const SalesDataModal = ({
         return; // Don't proceed with initialization until confirmed
       }
 
-      // Current week skips the confirmation dialog, which used to be the only
-      // place the Auto / LIO window was opened. Offer it here as well.
+      // Current week skips the confirmation dialog. Only offer Auto/LIO when
+      // this week has no Budget Sales yet (empty week create flow).
       if (status.isCurrentWeek && !weekInitiallyConfirmedRef.current) {
         weekInitiallyConfirmedRef.current = true;
         setWeekConfirmed(true);
+        const weekAlreadyHasBudget = (selectedWeekData.dailyData || []).some(
+          (day) => parseFloat(day?.budgetedSales) > 0
+        );
         if (
+          !weekAlreadyHasBudget &&
           typeof onWeekConfirmationProceed === 'function' &&
           selectedWeekData?.startDate &&
           selectedWeekData?.endDate
@@ -599,6 +603,53 @@ const SalesDataModal = ({
     } else {
       // Generate new data - this will include ALL 7 days with all days set to OPEN by default
       dailyData = generateDailyData(startDate, currentProviders);
+    }
+
+    // If parent only passed week dates (no dailyData), prefill Budget Sales from
+    // the dashboard summary already shown on Plan Your Week.
+    const summaryEntries = (() => {
+      const summary =
+        dashboardSummaryData || useStore.getState().dashboardSummaryData;
+      if (Array.isArray(summary?.data)) return summary.data;
+      if (Array.isArray(summary?.daily_entries)) return summary.daily_entries;
+      if (Array.isArray(summary)) return summary;
+      return [];
+    })();
+    if (summaryEntries.length) {
+      const byDate = new Map();
+      summaryEntries.forEach((entry) => {
+        const key = String(
+          entry?.month_start || entry?.date || entry?.day || ''
+        ).slice(0, 10);
+        if (key) byDate.set(key, entry);
+      });
+      dailyData = dailyData.map((day) => {
+        const dateKey = dayjs.isDayjs(day.date)
+          ? day.date.format('YYYY-MM-DD')
+          : dayjs(day.date).format('YYYY-MM-DD');
+        const entry = byDate.get(dateKey);
+        if (!entry) return day;
+        const budgetFromSummary = parseFloat(
+          entry.sales_budget ?? entry.salesBudget ?? 0
+        );
+        const currentBudget = parseFloat(day.budgetedSales) || 0;
+        const isClosed = Number(day.restaurant_open) === 0;
+        if (isClosed || !(budgetFromSummary > 0) || currentBudget > 0) return day;
+        return {
+          ...day,
+          budgetedSales: budgetFromSummary,
+          actualSalesInStore:
+            day.actualSalesInStore ||
+            parseFloat(entry.actual_sales_in_store) ||
+            0,
+          actualSalesAppOnline:
+            day.actualSalesAppOnline ||
+            parseFloat(entry.actual_sales_app_online) ||
+            0,
+          dailyTickets:
+            day.dailyTickets || parseFloat(entry.daily_tickets) || 0,
+        };
+      });
     }
 
     // Get avg_hourly_rate from API response first, then fallback to restaurant goals
@@ -1189,8 +1240,16 @@ const SalesDataModal = ({
       // Allow DOM to paint after flushSync (prevents stacked/backdrop artifacts)
       await new Promise(resolve => setTimeout(resolve, 0));
 
-      // Let parent optionally react to confirmation (e.g., show Weekly Average modal if 3 weeks data exists)
-      if (typeof onWeekConfirmationProceed === 'function' && selectedWeekData?.startDate && selectedWeekData?.endDate) {
+      // Auto/LIO only for empty weeks — skip when Edit Plan already has Budget Sales.
+      const weekAlreadyHasBudget = (selectedWeekData?.dailyData || []).some(
+        (day) => parseFloat(day?.budgetedSales) > 0
+      );
+      if (
+        !weekAlreadyHasBudget &&
+        typeof onWeekConfirmationProceed === 'function' &&
+        selectedWeekData?.startDate &&
+        selectedWeekData?.endDate
+      ) {
         try {
           await onWeekConfirmationProceed({
             startDate: selectedWeekData.startDate,
@@ -1330,7 +1389,8 @@ const SalesDataModal = ({
       open={visible}
       onCancel={onCancel}
       footer={[
-        ...(typeof onLetLioCreateBudget === 'function'
+        // Auto-create is only for empty weeks. If Budget Sales already exist, hide it.
+        ...(typeof onLetLioCreateBudget === 'function' && !hasBudgetedSales()
           ? [
               <Button
                 key="let-lio"
@@ -1653,6 +1713,15 @@ const SalesDataModal = ({
                 }
 
                 // Show all totals when not auto-opened from summary
+                const netUnderBudget =
+                  totals.budgetedSales > 0 &&
+                  netSalesActualTotal + 0.009 < totals.budgetedSales;
+                const netTotalColor =
+                  totals.budgetedSales > 0
+                    ? netUnderBudget
+                      ? '#d32f2f'
+                      : '#2e7d32'
+                    : '#1890ff';
                 return (
                   <Table.Summary.Row style={{ backgroundColor: '#fafafa', fontWeight: 'bold' }}>
                     <Table.Summary.Cell index={0}>
@@ -1665,22 +1734,22 @@ const SalesDataModal = ({
                       <Text strong style={{ color: '#1890ff' }}>${totals.budgetedSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</Text>
                     </Table.Summary.Cell>
                     <Table.Summary.Cell index={3}>
-                      <Text strong style={{ color: '#1890ff' }}>${totals.actualSalesInStore.toFixed(2)}</Text>
+                      <Text strong style={{ color: netTotalColor }}>${netSalesActualTotal.toFixed(2)}</Text>
                     </Table.Summary.Cell>
                     <Table.Summary.Cell index={4}>
+                      <Text strong style={{ color: '#1890ff' }}>${totals.actualSalesInStore.toFixed(2)}</Text>
+                    </Table.Summary.Cell>
+                    <Table.Summary.Cell index={5}>
                       <Text strong style={{ color: '#1890ff' }}>${totals.actualSalesAppOnline.toFixed(2)}</Text>
                     </Table.Summary.Cell>
                     {currentProviders.map((provider, index) => {
                       const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
                       return (
-                        <Table.Summary.Cell key={providerKey} index={5 + index}>
+                        <Table.Summary.Cell key={providerKey} index={6 + index}>
                           <Text strong style={{ color: '#1890ff' }}>${totals[providerKey]?.toFixed(2) || '0.00'}</Text>
                         </Table.Summary.Cell>
                       );
                     })}
-                    <Table.Summary.Cell index={5 + currentProviders.length}>
-                      <Text strong style={{ color: '#1890ff' }}>${netSalesActualTotal.toFixed(2)}</Text>
-                    </Table.Summary.Cell>
                     <Table.Summary.Cell index={6 + currentProviders.length}>
                       <Text strong style={{ color: '#1890ff' }}>{totals.dailyTickets.toFixed(0)}</Text>
                     </Table.Summary.Cell>
@@ -1886,6 +1955,31 @@ const SalesDataModal = ({
                   }
                 },
                 {
+                  title: 'Net Sales - Actual',
+                  dataIndex: 'netSalesActual',
+                  key: 'netSalesActual',
+                  width: 150,
+                  render: (value, record) => {
+                    const currentProviders = getProviders();
+                    const actualSalesInStore = parseFloat(record.actualSalesInStore) || 0;
+                    const actualSalesAppOnline = parseFloat(record.actualSalesAppOnline) || 0;
+                    const providerSales = currentProviders.reduce((sum, provider) => {
+                      const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
+                      return sum + (parseFloat(record[providerKey]) || 0);
+                    }, 0);
+                    const calculatedNetSales = actualSalesInStore + actualSalesAppOnline + providerSales;
+                    const budget = parseFloat(record.budgetedSales) || 0;
+                    const isUnderBudget = budget > 0 && calculatedNetSales + 0.009 < budget;
+                    const color = budget > 0 ? (isUnderBudget ? '#d32f2f' : '#2e7d32') : '#1890ff';
+                    const backgroundColor = budget > 0 ? (isUnderBudget ? '#ffebee' : '#e8f5e8') : '#f0f8ff';
+                    return (
+                      <Text style={{ backgroundColor, color, padding: '2px 6px', borderRadius: '3px', fontWeight: 600 }}>
+                        ${calculatedNetSales.toFixed(2)}
+                      </Text>
+                    );
+                  }
+                },
+                {
                   title: 'Actual Sales - In Store',
                   dataIndex: 'actualSalesInStore',
                   key: 'actualSalesInStore',
@@ -1976,23 +2070,6 @@ const SalesDataModal = ({
                     );
                   }
                 })),
-                {
-                  title: 'Net Sales - Actual',
-                  dataIndex: 'netSalesActual',
-                  key: 'netSalesActual',
-                  width: 150,
-                  render: (value, record) => {
-                    const currentProviders = getProviders();
-                    const actualSalesInStore = parseFloat(record.actualSalesInStore) || 0;
-                    const actualSalesAppOnline = parseFloat(record.actualSalesAppOnline) || 0;
-                    const providerSales = currentProviders.reduce((sum, provider) => {
-                      const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-                      return sum + (parseFloat(record[providerKey]) || 0);
-                    }, 0);
-                    const calculatedNetSales = actualSalesInStore + actualSalesAppOnline + providerSales;
-                    return <Text style={{ backgroundColor: '#f0f8ff', padding: '2px 6px', borderRadius: '3px' }}>${calculatedNetSales.toFixed(2)}</Text>;
-                  }
-                },
                 {
                   title: '# Daily Tickets',
                   dataIndex: 'dailyTickets',

@@ -10,6 +10,13 @@ import {
   shouldApplyFranchiseExpenses,
   shouldResetInitializedOnEmptyList,
   mergeFranchiseExpenseFields,
+  buildDefaultExpenseCategoryByName,
+  resolveExpenseCategory,
+  mergeMissingDefaultExpenseFields,
+  isLaborExpenseCategory,
+  displayExpenseCategory,
+  LABOR_CATEGORY,
+  LABOR_CATEGORY_DISPLAY,
 } from "../../../../../utils/expenseInitUtils";
 
 // Removed COST_TYPES - no longer using fixed/variable distinction
@@ -40,25 +47,7 @@ const isAdvertisingMarketingExpense = (expense) => (
   ADVERTISING_MARKETING_NAMES.has(String(expense?.name || expense?.label || "").trim().toLowerCase())
 );
 
-const getExpenseFieldKey = (field) => (
-  `${String(field?.category || "").trim().toLowerCase()}::${
-    isAdvertisingMarketingExpense(field)
-      ? ADVERTISING_MARKETING_NAME.toLowerCase()
-      : String(field?.label || field?.name || "").trim().toLowerCase()
-  }`
-);
-
-const getDefaultExpenseKey = (expense) => (
-  `${String(expense?.category || "").trim().toLowerCase()}::${
-    isAdvertisingMarketingExpense(expense)
-      ? ADVERTISING_MARKETING_NAME.toLowerCase()
-      : String(expense?.name || "").trim().toLowerCase()
-  }`
-);
-
-const getRequiredDefaultExpenses = () => (
-  DEFAULT_EXPENSES.filter(isAdvertisingMarketingExpense)
-);
+const defaultCategoryByName = buildDefaultExpenseCategoryByName(DEFAULT_EXPENSES);
 
 const normalizeRequiredExpenseField = (field) => {
   if (!isAdvertisingMarketingExpense(field)) return field;
@@ -192,25 +181,23 @@ const OperatingExpenses = ({
 
     if (suppressDefaultInit || hasInitialized) return;
     
-    // If we have existing data, ensure all fields have required properties
+    // Existing saved rows: restore categories + fill any missing default line items
+    // so accounts don't collapse into a single "Other" bucket after updates.
     let fieldsWithDefaults = current.map(field => {
       const normalizedField = normalizeRequiredExpenseField(field);
       return {
         ...normalizedField,
         is_active: normalizedField.is_active !== undefined ? normalizedField.is_active : true,
         is_value_type: normalizedField.is_value_type !== undefined ? normalizedField.is_value_type : true,
-        category: normalizedField.category || "Other"
+        category: resolveExpenseCategory(normalizedField, defaultCategoryByName),
       };
     });
 
-    const existingKeys = new Set(fieldsWithDefaults.map(getExpenseFieldKey));
-    const missingRequiredDefaults = getRequiredDefaultExpenses()
-      .filter((expense) => !existingKeys.has(getDefaultExpenseKey(expense)))
-      .map((expense, index) => convertDefaultExpenseToField(expense, fieldsWithDefaults.length + index));
-
-    if (missingRequiredDefaults.length > 0) {
-      fieldsWithDefaults = [...fieldsWithDefaults, ...missingRequiredDefaults];
-    }
+    fieldsWithDefaults = mergeMissingDefaultExpenseFields(
+      fieldsWithDefaults,
+      DEFAULT_EXPENSES,
+      (expense, index) => convertDefaultExpenseToField(expense, index)
+    );
     
     // Check if any fields need updating
     const needsUpdate = fieldsWithDefaults.length !== current.length || fieldsWithDefaults.some((field, index) => {
@@ -273,7 +260,7 @@ const OperatingExpenses = ({
     ].filter(f => f && f.id) // Filter out any invalid entries
     .map((f) => {
       const expenseType = f.expense_type || f.fixed_expense_type || f.variable_expense_type || "monthly";
-      const category = f.category || "Other";
+      const category = resolveExpenseCategory(f, defaultCategoryByName);
       return {
         id: f.id,
         name: normalizeJanitorialSuppliesLabel(f.label || '', category),
@@ -300,8 +287,19 @@ const OperatingExpenses = ({
 
   const categoryOptions = useMemo(() => {
     const fromDefaults = DEFAULT_EXPENSES.map((e) => e?.category).filter(Boolean);
-    const merged = [...new Set([...(EXPENSE_CATEGORIES || []), ...fromDefaults, "Other"])];
-    return merged.sort((a, b) => String(a).localeCompare(String(b)));
+    const merged = [
+      ...new Set([
+        ...(EXPENSE_CATEGORIES || []),
+        ...fromDefaults,
+        LABOR_CATEGORY_DISPLAY,
+        "Other",
+      ]),
+    ]
+      .map((category) => displayExpenseCategory(category))
+      .filter(Boolean);
+    // Keep a single Labor display label (hide raw "Labor").
+    return [...new Set(merged.filter((category) => !isLaborExpenseCategory(category) || category === LABOR_CATEGORY_DISPLAY))]
+      .sort((a, b) => String(a).localeCompare(String(b)));
   }, []);
 
   const showModal = () => {
@@ -340,6 +338,9 @@ const OperatingExpenses = ({
     // Add to fixed fields (we'll treat all expenses the same way)
     const freq = modalForm.fixed_expense_type === "WEEKLY" ? "weekly" : "monthly";
     const normalizedAmount = normalizeExpenseAmount(modalForm.amount, !!modalForm.is_value_type);
+    const storedCategory = isLaborExpenseCategory(category)
+      ? LABOR_CATEGORY
+      : category;
     const newField = {
       id: Date.now() + Math.random(),
       label: name,
@@ -348,7 +349,7 @@ const OperatingExpenses = ({
       expense_type: freq,
       is_active: true,
       is_value_type: !!modalForm.is_value_type,
-      category: category || "Other",
+      category: storedCategory || "Other",
     };
     updateData("dynamicFixedFields", [...(data.dynamicFixedFields || []), newField]);
 
@@ -559,11 +560,8 @@ const OperatingExpenses = ({
 
               let hasMarkedFallbackFirstExpense = false;
               return Object.entries(expensesByCategory).map(([category, categoryExpenses]) => {
-              const isLaborCategory =
-                String(category || "").trim().toLowerCase() === "labor";
-              const categoryTitle = isLaborCategory
-                ? "Payroll Taxes & Owner Compensation"
-                : category;
+              const isLaborCategory = isLaborExpenseCategory(category);
+              const categoryTitle = displayExpenseCategory(category);
               return (
               <div key={category} className="bg-white border border-gray-200 rounded-lg p-4">
                 <h3 className={`text-lg font-semibold text-gray-800 ${isLaborCategory ? "mb-2" : "mb-4"}`}>

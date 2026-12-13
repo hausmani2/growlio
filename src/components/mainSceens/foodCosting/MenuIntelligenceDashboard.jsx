@@ -686,6 +686,9 @@ const MenuIntelligenceDashboard = ({
                           name: row.name,
                           ingredient_id: row.ingredient_id,
                           ingredient_name: row.ingredient_name,
+                          issue: row.issue,
+                          message: row.message,
+                          action_label: row.action_label,
                         })
                       }
                     >

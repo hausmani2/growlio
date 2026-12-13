@@ -227,7 +227,11 @@ const RestaurantWrapperContent = () => {
                 const selectedLoc = selectedLocationId
                     ? data.locations.find((loc) => loc.id === Number(selectedLocationId))
                     : null;
-                applySelectedLocationToForms(data, selectedLoc || data.locations[0]);
+                if (selectedLoc) {
+                    applySelectedLocationToForms(data, selectedLoc);
+                } else if (!selectedLocationId) {
+                    applySelectedLocationToForms(data, data.locations[0]);
+                }
                 return;
             }
 

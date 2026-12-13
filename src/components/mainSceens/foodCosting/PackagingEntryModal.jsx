@@ -46,6 +46,8 @@ const PackagingEntryModal = ({
   saveIngredient,
   onVendorsChanged,
   onSaved,
+  /** Show "Save & Add Another" for bulk create (hidden when editing or attaching to a line). */
+  allowAddAnother = false,
 }) => {
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
@@ -101,7 +103,20 @@ const PackagingEntryModal = ({
     }
   };
 
-  const handleSave = async () => {
+  const resetForAnotherPackaging = () => {
+    form.resetFields();
+    form.setFieldsValue({
+      name: '',
+      category: 'Packaging & Disposables',
+      vendor: undefined,
+      vendor_item_number: '',
+      purchase_unit_label: 'case',
+      purchase_total_cost: undefined,
+      purchase_contents_qty: undefined,
+    });
+  };
+
+  const handleSave = async ({ addAnother = false } = {}) => {
     try {
       const values = await form.validateFields();
       const qty = Number(values.purchase_contents_qty);
@@ -114,8 +129,15 @@ const PackagingEntryModal = ({
         message.error('Enter purchase cost.');
         return;
       }
-      const costEach = cost / qty;
+      // Round before send — raw JS floats like 20/3 → 6.666666666666667
+      // fail Django DecimalField max_digits=12 ("no more than 12 digits").
+      const qtyRounded = Number(qty.toFixed(4));
+      const costRounded = Number(cost.toFixed(2));
       setSaving(true);
+      // Packaging is cost = purchase cost / qty per purchase unit.
+      // Clear leftover ingredient-style inner-pack fields so the backend does
+      // not compute cost / (inner × contents) → e.g. $20/(50×50) = $0.01.
+      // Do not send cost_per_standardized_unit — backend recomputes it.
       const payload = {
         name: values.name,
         item_type: 'packaging',
@@ -124,23 +146,39 @@ const PackagingEntryModal = ({
         vendor_item_number: values.vendor_item_number || '',
         purchase_unit_label: values.purchase_unit_label || 'case',
         purchase_pack_qty: 1,
-        purchase_contents_qty: qty,
+        purchase_inner_pack_qty: null,
+        purchase_inner_pack_type: '',
+        purchase_contents_qty: qtyRounded,
         purchase_contents_unit: 'each',
-        purchase_total_cost: cost,
+        purchase_total_cost: costRounded,
         standardized_unit: 'each',
-        cost_per_standardized_unit: costEach,
-        purchased_qty: qty,
-        usable_qty: qty,
         yield_percent: 100,
         yield_source: 'confirmed_100',
         is_estimated_cost: false,
         is_catch_weight: false,
       };
       const saved = await saveIngredient(payload, editingItem);
-      onSaved?.(saved);
+      if (addAnother && !editingItem) {
+        message.success('Packaging item saved. Add another.');
+        resetForAnotherPackaging();
+        onSaved?.(saved, { addAnother: true });
+        return;
+      }
+      onSaved?.(saved, { addAnother: false });
     } catch (err) {
       if (err?.errorFields) return;
-      message.error(err?.response?.data?.error || err?.message || 'Save failed');
+      const data = err?.response?.data;
+      let detail = data?.error || data?.detail;
+      if (!detail && data && typeof data === 'object') {
+        const parts = Object.entries(data).flatMap(([field, msgs]) => {
+          const list = Array.isArray(msgs) ? msgs : [msgs];
+          return list
+            .filter(Boolean)
+            .map((msg) => (field === 'non_field_errors' ? String(msg) : `${field}: ${msg}`));
+        });
+        if (parts.length) detail = parts.join(' ');
+      }
+      message.error(detail || err?.message || 'Save failed');
     } finally {
       setSaving(false);
     }
@@ -195,11 +233,16 @@ const PackagingEntryModal = ({
                 dropdownRender={(menu) => (
                   <div>
                     {menu}
-                    <div className="border-t border-gray-100 p-2">
+                    <div
+                      className="border-t border-gray-100 p-2"
+                      onMouseDown={(e) => e.stopPropagation()}
+                    >
                       <Space.Compact className="w-full">
                         <Input
                           id="new-packaging-vendor"
                           placeholder="New vendor"
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
                           onPressEnter={(e) => handleAddVendor(e.target.value)}
                         />
                         <Button
@@ -269,16 +312,32 @@ const PackagingEntryModal = ({
           )}
         </div>
 
-        <div className="flex justify-end gap-2">
+        <div className="flex justify-end flex-wrap gap-2">
           <Button onClick={onCancel}>Cancel</Button>
-          <Button
-            type="primary"
-            loading={saving}
-            className="!bg-[#FF8132] border-none"
-            onClick={handleSave}
-          >
-            {editingItem ? 'Save Packaging Item' : 'Save Packaging Item'}
-          </Button>
+          {allowAddAnother && !editingItem ? (
+            <>
+              <Button loading={saving} onClick={() => handleSave({ addAnother: false })}>
+                Save & Exit
+              </Button>
+              <Button
+                type="primary"
+                loading={saving}
+                className="!bg-[#FF8132] border-none"
+                onClick={() => handleSave({ addAnother: true })}
+              >
+                Save & Add Another
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="primary"
+              loading={saving}
+              className="!bg-[#FF8132] border-none"
+              onClick={() => handleSave({ addAnother: false })}
+            >
+              {editingItem ? 'Save Packaging Item' : 'Save & Exit'}
+            </Button>
+          )}
         </div>
       </Form>
     </Modal>

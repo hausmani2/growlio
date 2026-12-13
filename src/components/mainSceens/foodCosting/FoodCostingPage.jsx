@@ -55,6 +55,8 @@ import {
   discardRecipeDraft,
   fetchFoodCostingDashboard,
   fetchAllMenuItems,
+  fetchIngredient,
+  fetchAllIngredients,
   fetchIngredients,
   fetchInvoices,
   fetchMenuItem,
@@ -73,6 +75,15 @@ import MenuProfitabilitySimulator from './MenuProfitabilitySimulator';
 import MenuIntelligenceDashboard from './MenuIntelligenceDashboard';
 import IngredientEntryModal from './IngredientEntryModal';
 import PackagingEntryModal from './PackagingEntryModal';
+import {
+  PURCHASE_UNIT_OPTIONS,
+  computeInvoiceLineUnitCost,
+  formatMoney,
+  formatUnitCost,
+  linePurchaseBasis,
+  parsePackSizeLabel,
+  similarIngredients,
+} from './invoiceApplyHelpers';
 import { isApiTimeoutError } from '../../../utils/axiosInterceptors';
 import {
   ACCEPT_IMAGE_OR_PDF,
@@ -216,9 +227,22 @@ function menuIngredientMatch(line, recipeIngredientChoices, ingredients) {
 
 function menuLineAmounts(line, match) {
   if (!match) return { unitCost: null, total: null };
-  const unitCost = Number(match.cost_per_standardized_unit || 0);
-  const qty = qtyInCostUnit(line?.quantity, line?.unit, match.standardized_unit);
-  return { unitCost, total: unitCost * qty };
+  const baseCost = Number(match.cost_per_standardized_unit || 0);
+  const costUnit = match.standardized_unit;
+  const lineUnit = line?.unit || costUnit;
+  // Show cost per the cook's selected recipe unit (oz), not the catalog
+  // costing unit (g). Otherwise $0.004/g rounds to $0.00 in the Cost column.
+  const perSelectedUnit = qtyInCostUnit(1, lineUnit, costUnit);
+  const unitCost = baseCost * perSelectedUnit;
+  const qty = Number(line?.quantity);
+  const safeQty = Number.isFinite(qty) && qty >= 0 ? qty : 0;
+  return { unitCost, total: unitCost * safeQty };
+}
+
+function formatMenuLineUnitCost(unitCost) {
+  if (unitCost == null || Number.isNaN(unitCost)) return '—';
+  if (unitCost > 0 && unitCost < 0.01) return `$${unitCost.toFixed(4)}`;
+  return `$${unitCost.toFixed(2)}`;
 }
 
 function MenuLineList({
@@ -320,9 +344,8 @@ function MenuLineList({
                               ...current,
                               name: typed || '',
                               ingredient_id: match?.id,
-                              ...(match?.standardized_unit
-                                ? { unit: match.standardized_unit }
-                                : {}),
+                              // Keep the cook unit (new lines default to oz).
+                              // Do not snap back to the catalog cost unit (g).
                             };
                             menuForm.setFieldsValue({ [listName]: lines });
                           }}
@@ -382,11 +405,11 @@ function MenuLineList({
                         return (
                           <>
                             <span className="text-right text-sm tabular-nums text-gray-700">
-                              ${unitCost.toFixed(2)}
+                              {formatMenuLineUnitCost(unitCost)}
                             </span>
                             <span className="min-w-0 text-right">
                               <span className="block text-sm font-medium tabular-nums text-gray-900">
-                                ${total.toFixed(2)}
+                                ${Number(total || 0).toFixed(2)}
                               </span>
                               {needsReview ? (
                                 <span className="mt-1 inline-block whitespace-nowrap rounded bg-orange-50 px-1.5 py-0.5 text-[11px] font-medium leading-none text-orange-600">
@@ -505,7 +528,7 @@ const FoodCostingPage = () => {
   const [ingredients, setIngredients] = useState([]);
   const [ingredientTotal, setIngredientTotal] = useState(0);
   const [ingredientPage, setIngredientPage] = useState(1);
-  const [ingredientPageSize, setIngredientPageSize] = useState(25);
+  const [ingredientPageSize, setIngredientPageSize] = useState(100);
   const [menuItems, setMenuItems] = useState([]);
   const [menuTotal, setMenuTotal] = useState(0);
   const [menuPage, setMenuPage] = useState(1);
@@ -531,7 +554,7 @@ const FoodCostingPage = () => {
     menuItemSearch: '',
     invoicePage: 1,
     ingredientPage: 1,
-    ingredientPageSize: 25,
+    ingredientPageSize: 100,
     dashboardMenuPage: 1,
   });
 
@@ -647,6 +670,9 @@ const FoodCostingPage = () => {
   const [invoiceLines, setInvoiceLines] = useState([]);
   const [reviewInvoiceNumber, setReviewInvoiceNumber] = useState('');
   const [reviewInvoiceDate, setReviewInvoiceDate] = useState('');
+  const [applyConfirmOpen, setApplyConfirmOpen] = useState(false);
+  const [applyConfirmCreateMissing, setApplyConfirmCreateMissing] = useState(false);
+  const [applyConfirmRows, setApplyConfirmRows] = useState([]);
   const [ingredientPrefill, setIngredientPrefill] = useState(null);
   const [invoiceLineAddingIndex, setInvoiceLineAddingIndex] = useState(null);
   const [extraMatchIngredients, setExtraMatchIngredients] = useState([]);
@@ -796,7 +822,7 @@ const FoodCostingPage = () => {
           case 'vendors': {
             const [vendorList, ingData, invData] = await Promise.all([
               fetchVendors(),
-              fetchIngredients({ page: 1, pageSize: 500, ordering: 'name' }),
+              fetchAllIngredients({ ordering: 'name' }),
               fetchInvoices('', { page: 1, pageSize: 500 }),
             ]);
             if (controller.signal.aborted) return;
@@ -824,19 +850,17 @@ const FoodCostingPage = () => {
           case 'ingredients': {
             const page = opts.page ?? pg.ingredientPage;
             const pageSize = opts.pageSize ?? pg.ingredientPageSize;
-            const ingData = await fetchIngredients({
+            const ingData = await fetchAllIngredients({
               search: ingredientFilterRef.current.search,
               category: ingredientFilterRef.current.category,
               itemType: ingredientFilterRef.current.itemType,
               ordering: ingredientFilterRef.current.ordering,
-              page,
-              pageSize,
             });
             if (controller.signal.aborted) return;
             setIngredients(ingData.results);
             setIngredientTotal(ingData.count);
             setIngredientPage(page);
-            setIngredientPageSize(pageSize);
+            if (pageSize) setIngredientPageSize(pageSize);
             if (!vendorsLoaded) {
               const vendorList = await fetchVendors();
               if (controller.signal.aborted) return;
@@ -916,18 +940,16 @@ const FoodCostingPage = () => {
           }
         }
         if (unique.includes('ingredients')) {
-          const pg = paginationRef.current;
           tasks.push(
-            fetchIngredients({
+            fetchAllIngredients({
               search: ingredientFilterRef.current.search,
               category: ingredientFilterRef.current.category,
               itemType: ingredientFilterRef.current.itemType,
               ordering: ingredientFilterRef.current.ordering,
-              page: pg.ingredientPage,
-              pageSize: pg.ingredientPageSize,
             }).then((data) => {
               setIngredients(data.results);
               setIngredientTotal(data.count);
+              setIngredientPage(1);
             })
           );
         }
@@ -993,7 +1015,7 @@ const FoodCostingPage = () => {
     }
     if (!ingredients.length) {
       tasks.push(
-        fetchIngredients({ page: 1, pageSize: 500, ordering: 'name' }).then((data) => {
+        fetchAllIngredients({ ordering: 'name' }).then((data) => {
           setIngredients(data.results);
           setIngredientTotal(data.count);
         })
@@ -1117,14 +1139,10 @@ const FoodCostingPage = () => {
     [loadTabData, dashboardMenuOrdering]
   );
 
-  const handleIngredientPageChange = useCallback(
-    (page, pageSize) => {
-      setIngredientPage(page);
-      if (pageSize) setIngredientPageSize(pageSize);
-      loadTabData('ingredients', { page, pageSize });
-    },
-    [loadTabData]
-  );
+  const handleIngredientPageChange = useCallback((page, pageSize) => {
+    setIngredientPage(page);
+    if (pageSize) setIngredientPageSize(pageSize);
+  }, []);
 
   const handleTabChange = useCallback(
     (tab) => {
@@ -1346,7 +1364,7 @@ const FoodCostingPage = () => {
     await ensureModalData();
     let catalog = ingredients;
     try {
-      const data = await fetchIngredients({ page: 1, pageSize: 500, ordering: 'name' });
+      const data = await fetchAllIngredients({ ordering: 'name' });
       if (Array.isArray(data?.results) && data.results.length) {
         catalog = data.results;
         setIngredients(data.results);
@@ -1367,7 +1385,31 @@ const FoodCostingPage = () => {
     setInvoiceLines(
       (invoice.lines || []).map((line) => {
         const ingredientId = line.ingredient || line.ingredient_id || null;
-        return withMatchedIngredientFields(line, lookup(ingredientId), ingredientId);
+        const enriched = withMatchedIngredientFields(
+          line,
+          lookup(ingredientId),
+          ingredientId
+        );
+        const parsed = parsePackSizeLabel(enriched.pack_size_label);
+        const matched = lookup(ingredientId);
+        const classification =
+          line.item_classification ||
+          (line.is_non_food
+            ? 'non_food'
+            : matched?.item_type === 'packaging'
+              ? 'packaging'
+              : 'ingredient');
+        return {
+          ...enriched,
+          item_classification: classification,
+          is_non_food: classification === 'non_food',
+          contents_qty:
+            enriched.contents_qty != null
+              ? enriched.contents_qty
+              : parsed.qty,
+          contents_unit:
+            enriched.contents_unit || parsed.unit || '',
+        };
       })
     );
     setInvoiceReviewOpen(true);
@@ -1409,7 +1451,7 @@ const FoodCostingPage = () => {
     );
   };
 
-  const invoiceIngredientOptions = useMemo(() => {
+  const invoiceCatalogById = useMemo(() => {
     const byId = new Map();
     [...extraMatchIngredients, ...ingredients].forEach((ing) => {
       if (ing?.id == null) return;
@@ -1419,14 +1461,28 @@ const FoodCostingPage = () => {
       if (!line?.ingredient_id || byId.has(String(line.ingredient_id))) return;
       byId.set(String(line.ingredient_id), {
         id: line.ingredient_id,
-        name: line.ingredient_name || `Ingredient ${line.ingredient_id}`,
+        name: line.ingredient_name || `Item ${line.ingredient_id}`,
+        item_type:
+          line.item_classification === 'packaging' ? 'packaging' : 'ingredient',
       });
     });
-    return [...byId.values()].map((ing) => ({
-      value: ing.id,
-      label: ing.name,
-    }));
+    return byId;
   }, [extraMatchIngredients, ingredients, invoiceLines]);
+
+  const invoiceMatchOptionsFor = (line) => {
+    const classification = lineClassification(line);
+    return [...invoiceCatalogById.values()]
+      .filter((ing) => {
+        const isPackaging = ing.item_type === 'packaging';
+        if (classification === 'packaging') return isPackaging;
+        if (classification === 'ingredient') return !isPackaging;
+        return true;
+      })
+      .map((ing) => ({
+        value: ing.id,
+        label: ing.name,
+      }));
+  };
 
   const normalizeInvoiceWeightUnit = (unit) => {
     const raw = String(unit || '').trim().toLowerCase();
@@ -1505,78 +1561,54 @@ const FoodCostingPage = () => {
     };
   };
 
-  const invoiceLineIsCatchWeight = (line) => {
-    if (!line?.ingredient_id) return false;
-    const matched = findIngredientById(line.ingredient_id);
-    if (matched) return Boolean(matched.is_catch_weight);
-    return Boolean(line.is_catch_weight);
+  const invoiceLineDerivedCost = (line) => {
+    const matched = findIngredientById(line?.ingredient_id);
+    return computeInvoiceLineUnitCost(line, matched);
   };
 
-  const invoiceLineIsMatched = (line) => Boolean(line?.ingredient_id);
+  const lineClassification = (line) =>
+    line?.item_classification || (line?.is_non_food ? 'non_food' : 'ingredient');
 
-  const qtyToOz = (qty, unit) => {
-    const amount = Number(qty);
-    if (!(amount > 0)) return null;
-    const raw = String(unit || '').trim().toLowerCase();
-    const weightToOz = {
-      oz: 1,
-      ounce: 1,
-      ounces: 1,
-      lb: 16,
-      lbs: 16,
-      pound: 16,
-      pounds: 16,
-      g: 0.03527396,
-      gram: 0.03527396,
-      grams: 0.03527396,
-      kg: 35.27396,
-      kilogram: 35.27396,
-      kilograms: 35.27396,
-    };
-    const volumeToFlOz = {
-      oz: 1,
-      'fl oz': 1,
-      floz: 1,
-      ml: 1 / 29.5735,
-      milliliter: 1 / 29.5735,
-      milliliters: 1 / 29.5735,
-      l: 1000 / 29.5735,
-      liter: 1000 / 29.5735,
-      liters: 1000 / 29.5735,
-      gal: 128,
-      gallon: 128,
-      gallons: 128,
-      cup: 8,
-      pint: 16,
-    };
-    if (weightToOz[raw] != null) return amount * weightToOz[raw];
-    if (volumeToFlOz[raw] != null) return amount * volumeToFlOz[raw];
-    return null;
+  const lineNeedsPurchaseBasis = (line) => lineClassification(line) !== 'non_food';
+
+  const buildApplyConfirmRows = (createMissing) => {
+    const catalog = [...extraMatchIngredients, ...ingredients];
+    return invoiceLines
+      .filter((line) => lineNeedsPurchaseBasis(line))
+      .map((line, index) => {
+        const matched = findIngredientById(line.ingredient_id);
+        const derived = computeInvoiceLineUnitCost(line, matched);
+        const basis = linePurchaseBasis(line);
+        const willCreate = createMissing && !line.ingredient_id;
+        const similar = willCreate
+          ? similarIngredients(line.raw_name, catalog)
+          : [];
+        return {
+          key: line.id || `line-${index}`,
+          index,
+          line,
+          matched,
+          derived,
+          basis,
+          willCreate,
+          similar,
+          selectedSimilarId: similar[0]?.id || null,
+          createNew: similar.length === 0,
+          incomplete: !(basis.qty > 0 && basis.unit),
+        };
+      });
   };
 
-  const invoiceLineCostPerOz = (line) => {
-    if (!invoiceLineIsMatched(line)) return null;
-    const total = Number(line.total_cost);
-    if (invoiceLineIsCatchWeight(line)) {
-      const oz = qtyToOz(line.actual_weight, line.actual_weight_unit);
-      if (oz > 0 && Number.isFinite(total) && total >= 0) return total / oz;
+  const openApplyConfirm = (createMissing = false) => {
+    if (!selectedInvoice?.id) return;
+    const rows = buildApplyConfirmRows(createMissing);
+    if (!rows.length) {
+      message.warning('No food or packaging lines to apply.');
+      return;
     }
-    const matched = findIngredientById(line.ingredient_id);
-    const unitCost = Number(
-      matched?.cost_per_standardized_unit ?? line.matched_unit_cost
-    );
-    if (Number.isFinite(unitCost)) {
-      const recipeUnit = String(
-        matched?.standardized_unit || 'oz'
-      ).trim().toLowerCase();
-      if (recipeUnit === 'oz' || recipeUnit === 'ounce' || recipeUnit === 'ounces') {
-        return unitCost;
-      }
-      const ozPerUnit = qtyToOz(1, recipeUnit);
-      if (ozPerUnit > 0) return unitCost / ozPerUnit;
-      return unitCost;
-    }
-    return null;
+    setApplyConfirmCreateMissing(createMissing);
+    setApplyConfirmRows(rows);
+    setApplyConfirmOpen(true);
   };
 
   const handleCreateInvoice = async () => {
@@ -1688,13 +1720,14 @@ const FoodCostingPage = () => {
     }
   };
 
-  const handleApplyInvoice = async (createMissing = false) => {
+  const handleApplyInvoice = async (createMissing = false, linesOverride = null) => {
     if (!selectedInvoice?.id) return;
+    const linesToSave = linesOverride || invoiceLines;
     try {
       setApplyingInvoice(true);
       const updated = await updateInvoice(selectedInvoice.id, {
         ...invoiceHeaderPayload(),
-        lines: invoiceLines.map((line) => ({
+        lines: linesToSave.map((line) => ({
           id: line.id,
           ingredient_id: line.ingredient_id || null,
           raw_name: line.raw_name,
@@ -1715,9 +1748,15 @@ const FoodCostingPage = () => {
       const result = await applyInvoiceCosts(selectedInvoice.id, {
         createMissingIngredients: createMissing,
       });
-      message.success(
-        `Applied costs to ${result?.updated_ingredient_ids?.length || 0} ingredient(s)`
-      );
+      const updatedCount = result?.updated_ingredient_ids?.length || 0;
+      const createdCount = result?.created_ingredient_ids?.length || 0;
+      const skippedCount = result?.skipped_line_ids?.length || 0;
+      const parts = [`Updated ${updatedCount}`];
+      if (createdCount) parts.push(`created ${createdCount}`);
+      if (skippedCount) {
+        parts.push(`${skippedCount} skipped (need qty/unit)`);
+      }
+      message.success(parts.join(' · '));
       const nextInvoice = result.invoice || updated;
       setSelectedInvoice(nextInvoice);
       setReviewInvoiceNumber(nextInvoice?.invoice_number || '');
@@ -1725,17 +1764,61 @@ const FoodCostingPage = () => {
         nextInvoice?.invoice_date ? String(nextInvoice.invoice_date).slice(0, 10) : ''
       );
       setInvoiceLines(
-        (nextInvoice?.lines || []).map((line) => ({
-          ...line,
-          ingredient_id: line.ingredient || null,
-        }))
+        (nextInvoice?.lines || []).map((line) => {
+          const parsed = parsePackSizeLabel(line.pack_size_label);
+          return {
+            ...line,
+            ingredient_id: line.ingredient || null,
+            contents_qty: parsed.qty,
+            contents_unit: parsed.unit || '',
+          };
+        })
       );
+      setApplyConfirmOpen(false);
       refresh(['dashboard', 'invoices', 'ingredients', 'menu']);
     } catch (error) {
       message.error(error?.response?.data?.error || 'Failed to apply invoice costs');
     } finally {
       setApplyingInvoice(false);
     }
+  };
+
+  const confirmApplyFromModal = async () => {
+    const createMissing = applyConfirmCreateMissing;
+    const createRows = applyConfirmRows.filter((row) => row.willCreate);
+    const incompleteCreates = createRows.filter(
+      (row) => row.incomplete && (row.createNew || !row.selectedSimilarId)
+    );
+    if (incompleteCreates.length) {
+      message.error(
+        'Fill package size or total purchase qty/unit for every new ingredient before creating.'
+      );
+      return;
+    }
+    const unresolvedSimilar = createRows.filter(
+      (row) => row.similar?.length && !row.createNew && !row.selectedSimilarId
+    );
+    if (unresolvedSimilar.length) {
+      message.error('Select an existing ingredient or choose Create new for each match.');
+      return;
+    }
+
+    const nextLines = invoiceLines.map((line, index) => {
+      const row = applyConfirmRows.find((r) => r.index === index);
+      if (!row?.willCreate) return line;
+      if (!row.createNew && row.selectedSimilarId) {
+        const chosen = findIngredientById(row.selectedSimilarId) ||
+          row.similar?.find((s) => String(s.id) === String(row.selectedSimilarId));
+        return withMatchedIngredientFields(line, chosen, row.selectedSimilarId);
+      }
+      return line;
+    });
+    setInvoiceLines(nextLines);
+
+    const stillCreating = applyConfirmRows.some(
+      (row) => row.willCreate && row.createNew
+    );
+    await handleApplyInvoice(createMissing && stillCreating, nextLines);
   };
 
   const openCreateVendor = () => {
@@ -1956,37 +2039,49 @@ const FoodCostingPage = () => {
     const searchName = suggestion.ingredient_name || '';
     if (searchName) setIngredientSearch(searchName);
 
+    const focus =
+      suggestion.focus === 'yield'
+        ? 'yield'
+        : suggestion.focus === 'cost' ||
+            suggestion.issue === 'estimated_or_missing_cost' ||
+            String(suggestion.text || suggestion.message || '')
+              .toLowerCase()
+              .includes('cost') ||
+            String(suggestion.text || suggestion.message || '')
+              .toLowerCase()
+              .includes('pricing')
+          ? 'cost'
+          : null;
+
     try {
-      const data = await fetchIngredients({
-        search: searchName,
-        ordering: 'name',
-        page: 1,
-        pageSize: 50,
-      });
-      const results = data?.results || [];
-      const match =
-        results.find((ing) => String(ing.id) === String(suggestion.ingredient_id)) ||
-        results.find(
-          (ing) =>
-            String(ing.name || '').toLowerCase() === String(searchName).toLowerCase()
-        ) ||
-        results[0];
+      let match = null;
+      if (suggestion.ingredient_id) {
+        try {
+          match = await fetchIngredient(suggestion.ingredient_id);
+        } catch {
+          match = null;
+        }
+      }
+      if (!match) {
+        const data = await fetchIngredients({
+          search: searchName,
+          ordering: 'name',
+          page: 1,
+          pageSize: 50,
+        });
+        const results = data?.results || [];
+        match =
+          results.find((ing) => String(ing.id) === String(suggestion.ingredient_id)) ||
+          results.find(
+            (ing) =>
+              String(ing.name || '').toLowerCase() === String(searchName).toLowerCase()
+          ) ||
+          results[0];
+      }
       if (match) {
-        const focus =
-          suggestion.focus === 'yield'
-            ? 'yield'
-            : suggestion.focus === 'cost' ||
-                String(suggestion.text || '')
-                  .toLowerCase()
-                  .includes('cost') ||
-                String(suggestion.text || '')
-                  .toLowerCase()
-                  .includes('pricing')
-              ? 'cost'
-              : null;
         openEditIngredient(match, focus);
         message.info(
-          suggestion.focus === 'yield'
+          focus === 'yield'
             ? `Confirm usable yield for ${match.name} to raise confidence.`
             : `Update ${match.name} to raise this menu item's confidence.`
         );
@@ -2059,16 +2154,12 @@ const FoodCostingPage = () => {
   const loadRecipeIngredientChoices = async () => {
     try {
       const [ings, packs] = await Promise.all([
-        fetchIngredients({
+        fetchAllIngredients({
           ordering: 'name',
-          page: 1,
-          pageSize: 500,
           itemType: 'ingredient',
         }),
-        fetchIngredients({
+        fetchAllIngredients({
           ordering: 'name',
-          page: 1,
-          pageSize: 500,
           itemType: 'packaging',
         }),
       ]);
@@ -2104,12 +2195,19 @@ const FoodCostingPage = () => {
     loadRecipeIngredientChoices();
   };
 
-  const openEditMenuItem = (record) => {
+  const openEditMenuItem = (record, { focusTab } = {}) => {
     setEditingMenuItem(record);
     packagingTouchedRef.current = true;
     setNoPackagingRequired(record?.packaging_status === 'none_required');
     setLioPackagingNote('');
-    setMenuEditorTab('ingredients');
+    const nextTab =
+      focusTab === 'packaging' ||
+      (focusTab === 'auto' && record?.packaging_status === 'unreviewed')
+        ? 'packaging'
+        : focusTab === 'ingredients' || focusTab === 'packaging'
+          ? focusTab
+          : 'ingredients';
+    setMenuEditorTab(nextTab);
     const lines =
       record?.current_recipe?.lines?.map((line) => ({
         ingredient_id: line.ingredient,
@@ -2140,13 +2238,13 @@ const FoodCostingPage = () => {
     loadRecipeIngredientChoices();
   };
 
-  const goToMenuItem = (record) => {
+  const goToMenuItem = (record, options = {}) => {
     if (!record) return;
     if (activeTab !== 'menu') {
       setActiveTab('menu');
       loadTabData('menu');
     }
-    openEditMenuItem(record);
+    openEditMenuItem(record, options);
   };
 
   const clearHighImpactFilter = () => {
@@ -2158,14 +2256,21 @@ const FoodCostingPage = () => {
 
   const handleIntelligenceAction = async (action, payload = {}) => {
     const menuItemId = payload.menu_item_id || payload.id;
-    const openItemById = async (id) => {
-      if (!id) return;
+    const focusTabForIssue = (issue) => {
+      if (issue === 'packaging_unreviewed') return 'packaging';
+      return 'ingredients';
+    };
+    const openItemById = async (id, { focusTab } = {}) => {
+      if (!id) return false;
       try {
         const record = await fetchMenuItem(id);
-        goToMenuItem(record);
+        goToMenuItem(record, { focusTab });
+        return true;
       } catch {
+        message.warning('Could not open that menu item. Showing the menu list instead.');
         setActiveTab('menu');
         loadTabData('menu');
+        return false;
       }
     };
 
@@ -2235,7 +2340,23 @@ const FoodCostingPage = () => {
         loadTabData('simulator');
         break;
       case 'edit_ingredient':
-        await openIngredientFromSuggestion(payload);
+        if (payload.ingredient_id || payload.ingredient_name) {
+          await openIngredientFromSuggestion({
+            ...payload,
+            focus:
+              payload.focus ||
+              (payload.issue === 'estimated_or_missing_cost' ? 'cost' : null),
+          });
+          break;
+        }
+        if (menuItemId) {
+          await openItemById(menuItemId, {
+            focusTab: focusTabForIssue(payload.issue),
+          });
+          break;
+        }
+        setActiveTab('ingredients');
+        loadTabData('ingredients');
         break;
       case 'confirm_unusual_cost':
         if (!menuItemId) break;
@@ -2247,7 +2368,15 @@ const FoodCostingPage = () => {
       case 'review_recipe':
       default:
         if (menuItemId) {
-          await openItemById(menuItemId);
+          await openItemById(menuItemId, {
+            focusTab: focusTabForIssue(payload.issue),
+          });
+        } else if (payload.name) {
+          // Fallback: open menu filtered by name when id is missing.
+          setMenuItemSearch(payload.name);
+          setActiveTab('menu');
+          loadTabData('menu', { search: payload.name });
+          message.info(`Find “${payload.name}” in the menu list to continue.`);
         } else {
           setActiveTab('menu');
           loadTabData('menu');
@@ -3072,7 +3201,7 @@ const FoodCostingPage = () => {
                   refresh(['dashboard']);
                   loadTabData('dashboard');
                 }}
-                onAction={(action) => {
+                onAction={(action, payload) => {
                   if (action === 'import_shared') {
                     const pending = sharedPackages.find(
                       (row) =>
@@ -3096,7 +3225,7 @@ const FoodCostingPage = () => {
                     });
                     return;
                   }
-                  handleIntelligenceAction(action);
+                  handleIntelligenceAction(action, payload || {});
                 }}
                 hasSharedPackages={hasSharedPackages}
               />
@@ -3725,9 +3854,10 @@ const FoodCostingPage = () => {
                   pagination={{
                     current: ingredientPage,
                     pageSize: ingredientPageSize,
-                    total: ingredientTotal,
+                    total: ingredientTotal || ingredients.length,
                     showSizeChanger: true,
-                    pageSizeOptions: ['10', '25', '50'],
+                    pageSizeOptions: ['25', '50', '100', '500'],
+                    showTotal: (total) => `${total} items`,
                     onChange: handleIngredientPageChange,
                   }}
                 />
@@ -3750,10 +3880,15 @@ const FoodCostingPage = () => {
         vendors={vendors}
         focus={ingredientModalFocus}
         prefill={ingredientPrefill}
+        allowAddAnother={
+          !editingIngredient &&
+          invoiceLineAddingIndex == null &&
+          menuLineAttach == null
+        }
         onCancel={closeIngredientModal}
         saveIngredient={persistIngredient}
         onVendorsChanged={() => refresh(['vendors'])}
-        onSaved={(result) => {
+        onSaved={(result, options = {}) => {
           const saved = result?.useExisting || result;
           const lineIndex = invoiceLineAddingIndex;
           const menuAttach = menuLineAttach;
@@ -3773,8 +3908,16 @@ const FoodCostingPage = () => {
               item_type: saved?.item_type || 'ingredient',
             });
           }
-          closeIngredientModal();
+          setIngredientTypeFilter('all');
+          setIngredientPage(1);
           refresh(['dashboard', 'menu', 'ingredients']);
+          if (options.addAnother) {
+            setEditingIngredient(null);
+            setIngredientPrefill(null);
+            setIngredientModalFocus(null);
+            return;
+          }
+          closeIngredientModal();
         }}
       />
 
@@ -3783,6 +3926,11 @@ const FoodCostingPage = () => {
         editingItem={editingPackaging}
         vendors={vendors}
         prefill={packagingPrefill}
+        allowAddAnother={
+          !editingPackaging &&
+          invoiceLineAddingIndex == null &&
+          menuLineAttach == null
+        }
         onCancel={() => {
           setPackagingModalOpen(false);
           setEditingPackaging(null);
@@ -3792,7 +3940,7 @@ const FoodCostingPage = () => {
         }}
         saveIngredient={persistIngredient}
         onVendorsChanged={() => refresh(['vendors'])}
-        onSaved={(result) => {
+        onSaved={(result, options = {}) => {
           const lineIndex = invoiceLineAddingIndex;
           const menuAttach = menuLineAttach;
           const saved = { ...result, item_type: 'packaging' };
@@ -3815,12 +3963,24 @@ const FoodCostingPage = () => {
               return next;
             });
           }
+          setIngredientTypeFilter('all');
+          setIngredientPage(1);
+          setIngredients((prev) => {
+            if (!saved?.id) return prev;
+            const rest = prev.filter((row) => String(row.id) !== String(saved.id));
+            return [saved, ...rest];
+          });
+          refresh(['dashboard', 'menu', 'ingredients']);
+          if (options.addAnother) {
+            setEditingPackaging(null);
+            setPackagingPrefill(null);
+            return;
+          }
           setPackagingModalOpen(false);
           setEditingPackaging(null);
           setPackagingPrefill(null);
           setInvoiceLineAddingIndex(null);
           setMenuLineAttach(null);
-          refresh(['dashboard', 'menu', 'ingredients']);
         }}
       />
 
@@ -4704,72 +4864,181 @@ const FoodCostingPage = () => {
                   ),
                 },
                 {
-                  title: 'Match ingredient',
-                  dataIndex: 'ingredient_id',
-                  width: 220,
+                  title: 'Type',
+                  dataIndex: 'item_classification',
+                  width: 130,
                   render: (value, record, index) => (
-                    <div className="flex flex-col gap-1">
-                      <Select
-                        allowClear
-                        showSearch
-                        className="w-full"
-                        placeholder="Select ingredient"
-                        optionFilterProp="label"
-                        value={value || undefined}
-                        options={invoiceIngredientOptions}
-                        onChange={(val) => {
-                          const matched = findIngredientById(val);
-                          const next = [...invoiceLines];
-                          let updated = withMatchedIngredientFields(
-                            record,
-                            matched,
-                            val || null
-                          );
-                          if (matched?.item_type === 'packaging') {
-                            updated = {
-                              ...updated,
-                              item_classification: 'packaging',
-                              is_non_food: false,
-                            };
-                          } else if (
-                            matched &&
-                            updated.item_classification === 'packaging'
-                          ) {
-                            updated = {
-                              ...updated,
-                              item_classification: 'ingredient',
-                              is_non_food: false,
-                            };
-                          }
-                          next[index] = updated;
-                          setInvoiceLines(next);
-                        }}
-                      />
-                      {!value &&
-                      (record.item_classification ||
-                        (record.is_non_food ? 'non_food' : 'ingredient')) !==
-                        'non_food' ? (
-                        <Button
-                          type="link"
-                          size="small"
-                          icon={<PlusOutlined />}
-                          className="!px-0 !h-auto !text-[#FF8132]"
-                          onClick={() => openAddIngredientFromInvoiceLine(record, index)}
-                        >
-                          {(record.item_classification || 'ingredient') === 'packaging'
-                            ? 'Add packaging'
-                            : 'Add ingredient'}
-                        </Button>
-                      ) : null}
-                    </div>
+                    <Select
+                      className="w-full"
+                      value={
+                        value ||
+                        (record.is_non_food ? 'non_food' : 'ingredient')
+                      }
+                      options={[
+                        { value: 'ingredient', label: 'Ingredient' },
+                        { value: 'packaging', label: 'Packaging' },
+                        { value: 'non_food', label: 'Non-food' },
+                      ]}
+                      onChange={(val) => {
+                        const next = [...invoiceLines];
+                        const matched = findIngredientById(record.ingredient_id);
+                        const mismatch =
+                          matched &&
+                          ((val === 'packaging' &&
+                            matched.item_type !== 'packaging') ||
+                            (val === 'ingredient' &&
+                              matched.item_type === 'packaging') ||
+                            val === 'non_food');
+                        const cleared = mismatch
+                          ? withMatchedIngredientFields(record, null, null)
+                          : record;
+                        next[index] = {
+                          ...cleared,
+                          item_classification: val,
+                          is_non_food: val === 'non_food',
+                        };
+                        setInvoiceLines(next);
+                      }}
+                    />
                   ),
                 },
                 {
-                  title: 'Weight',
-                  dataIndex: 'actual_weight',
-                  width: 100,
+                  title: 'Match to',
+                  dataIndex: 'ingredient_id',
+                  width: 220,
+                  render: (value, record, index) => {
+                    const classification = lineClassification(record);
+                    if (classification === 'non_food') {
+                      return (
+                        <span className="text-xs text-gray-400">Skipped</span>
+                      );
+                    }
+                    const isPackaging = classification === 'packaging';
+                    return (
+                      <div className="flex flex-col gap-1">
+                        <Select
+                          allowClear
+                          showSearch
+                          className="w-full"
+                          placeholder={
+                            isPackaging
+                              ? 'Select packaging'
+                              : 'Select ingredient'
+                          }
+                          optionFilterProp="label"
+                          value={value || undefined}
+                          options={invoiceMatchOptionsFor(record)}
+                          onChange={(val) => {
+                            const matched = findIngredientById(val);
+                            const next = [...invoiceLines];
+                            let updated = withMatchedIngredientFields(
+                              record,
+                              matched,
+                              val || null
+                            );
+                            if (matched?.item_type === 'packaging') {
+                              updated = {
+                                ...updated,
+                                item_classification: 'packaging',
+                                is_non_food: false,
+                              };
+                            } else if (matched) {
+                              updated = {
+                                ...updated,
+                                item_classification: 'ingredient',
+                                is_non_food: false,
+                              };
+                            } else {
+                              updated = {
+                                ...updated,
+                                item_classification: classification,
+                                is_non_food: false,
+                              };
+                            }
+                            next[index] = updated;
+                            setInvoiceLines(next);
+                          }}
+                        />
+                        {!value ? (
+                          <Button
+                            type="link"
+                            size="small"
+                            icon={<PlusOutlined />}
+                            className="!px-0 !h-auto !text-[#FF8132]"
+                            onClick={() =>
+                              openAddIngredientFromInvoiceLine(record, index)
+                            }
+                          >
+                            {isPackaging ? 'Add packaging' : 'Add ingredient'}
+                          </Button>
+                        ) : null}
+                      </div>
+                    );
+                  },
+                },
+                {
+                  title: 'Package size',
+                  dataIndex: 'pack_size_label',
+                  width: 120,
                   render: (value, record, index) =>
-                    invoiceLineIsCatchWeight(record) ? (
+                    lineNeedsPurchaseBasis(record) ? (
+                      <Input
+                        value={value || ''}
+                        placeholder="e.g. 6 lb"
+                        onChange={(e) => {
+                          const pack = e.target.value;
+                          const parsed = parsePackSizeLabel(pack);
+                          const next = [...invoiceLines];
+                          next[index] = {
+                            ...record,
+                            pack_size_label: pack,
+                            contents_qty:
+                              parsed.qty != null ? parsed.qty : record.contents_qty,
+                            contents_unit: parsed.unit || record.contents_unit,
+                          };
+                          setInvoiceLines(next);
+                        }}
+                      />
+                    ) : (
+                      '—'
+                    ),
+                },
+                {
+                  title: 'Qty / pkg',
+                  dataIndex: 'contents_qty',
+                  width: 90,
+                  render: (value, record, index) =>
+                    lineNeedsPurchaseBasis(record) ? (
+                      <InputNumber
+                        className="w-full"
+                        controls={false}
+                        min={0}
+                        value={Number(value) > 0 ? Number(value) : null}
+                        onChange={(val) => {
+                          const unit = record.contents_unit || 'lb';
+                          const next = [...invoiceLines];
+                          next[index] = {
+                            ...record,
+                            contents_qty: val,
+                            contents_unit: unit,
+                            pack_size_label:
+                              val > 0
+                                ? `${val} ${unit}`
+                                : record.pack_size_label,
+                          };
+                          setInvoiceLines(next);
+                        }}
+                      />
+                    ) : (
+                      '—'
+                    ),
+                },
+                {
+                  title: 'Total qty',
+                  dataIndex: 'actual_weight',
+                  width: 90,
+                  render: (value, record, index) =>
+                    lineNeedsPurchaseBasis(record) ? (
                       <InputNumber
                         className="w-full"
                         controls={false}
@@ -4777,7 +5046,14 @@ const FoodCostingPage = () => {
                         value={Number(value) > 0 ? Number(value) : null}
                         onChange={(val) => {
                           const next = [...invoiceLines];
-                          next[index] = { ...record, actual_weight: val };
+                          next[index] = {
+                            ...record,
+                            actual_weight: val,
+                            actual_weight_unit:
+                              record.actual_weight_unit ||
+                              record.contents_unit ||
+                              'lb',
+                          };
                           setInvoiceLines(next);
                         }}
                       />
@@ -4788,23 +5064,29 @@ const FoodCostingPage = () => {
                 {
                   title: 'Unit',
                   dataIndex: 'actual_weight_unit',
-                  width: 90,
+                  width: 100,
                   render: (value, record, index) =>
-                    invoiceLineIsCatchWeight(record) ? (
+                    lineNeedsPurchaseBasis(record) ? (
                       <Select
                         className="w-full"
-                        value={value || 'lb'}
-                        options={[
-                          { value: 'lb', label: 'lb' },
-                          { value: 'oz', label: 'oz' },
-                          { value: 'kg', label: 'kg' },
-                          { value: 'g', label: 'g' },
-                          { value: 'gal', label: 'gal' },
-                          { value: 'each', label: 'each' },
-                        ]}
+                        value={
+                          value ||
+                          record.contents_unit ||
+                          'lb'
+                        }
+                        options={PURCHASE_UNIT_OPTIONS}
                         onChange={(val) => {
                           const next = [...invoiceLines];
-                          next[index] = { ...record, actual_weight_unit: val };
+                          const contentsQty = record.contents_qty;
+                          next[index] = {
+                            ...record,
+                            actual_weight_unit: val,
+                            contents_unit: val,
+                            pack_size_label:
+                              contentsQty > 0
+                                ? `${contentsQty} ${val}`
+                                : record.pack_size_label,
+                          };
                           setInvoiceLines(next);
                         }}
                       />
@@ -4815,7 +5097,7 @@ const FoodCostingPage = () => {
                 {
                   title: 'Total $',
                   dataIndex: 'total_cost',
-                  width: 130,
+                  width: 110,
                   render: (value, record, index) => (
                     <InputNumber
                       className="w-full"
@@ -4833,13 +5115,13 @@ const FoodCostingPage = () => {
                   ),
                 },
                 {
-                  title: '$/oz',
+                  title: 'Unit cost',
                   dataIndex: 'cost_per_oz',
-                  width: 100,
+                  width: 110,
                   render: (_, record) => {
-                    const cost = invoiceLineCostPerOz(record);
-                    return cost != null && cost !== ''
-                      ? `$${Number(cost).toFixed(4)}`
+                    const derived = invoiceLineDerivedCost(record);
+                    return derived
+                      ? formatUnitCost(derived.unitCost, derived.unitLabel)
                       : '—';
                   },
                 },
@@ -4849,34 +5131,6 @@ const FoodCostingPage = () => {
                   width: 120,
                   render: (v) =>
                     v != null ? `$${Number(v).toFixed(4)}` : '—',
-                },
-                {
-                  title: 'Type',
-                  dataIndex: 'item_classification',
-                  width: 150,
-                  render: (value, record, index) => (
-                    <Select
-                      className="w-full"
-                      value={
-                        value ||
-                        (record.is_non_food ? 'non_food' : 'ingredient')
-                      }
-                      options={[
-                        { value: 'ingredient', label: 'Ingredient' },
-                        { value: 'packaging', label: 'Packaging' },
-                        { value: 'non_food', label: 'Non-food' },
-                      ]}
-                      onChange={(val) => {
-                        const next = [...invoiceLines];
-                        next[index] = {
-                          ...record,
-                          item_classification: val,
-                          is_non_food: val === 'non_food',
-                        };
-                        setInvoiceLines(next);
-                      }}
-                    />
-                  ),
                 },
               ]}
             />
@@ -4888,16 +5142,164 @@ const FoodCostingPage = () => {
                 type="primary"
                 loading={applyingInvoice}
                 className="!bg-[#FF8132] hover:!bg-[#EB5B00] border-none"
-                onClick={() => handleApplyInvoice(false)}
+                onClick={() => openApplyConfirm(false)}
               >
-                Apply costs to ingredients
+                Apply costs
               </Button>
-              <Button loading={applyingInvoice} onClick={() => handleApplyInvoice(true)}>
+              <Button loading={applyingInvoice} onClick={() => openApplyConfirm(true)}>
                 Apply + create missing items
               </Button>
             </Space>
           </div>
         ) : null}
+      </Modal>
+
+      <Modal
+        title={
+          applyConfirmCreateMissing
+            ? 'Confirm apply & create items'
+            : 'Confirm apply costs'
+        }
+        open={applyConfirmOpen}
+        onCancel={() => setApplyConfirmOpen(false)}
+        width={960}
+        destroyOnClose
+        footer={[
+          <Button key="cancel" onClick={() => setApplyConfirmOpen(false)}>
+            Cancel
+          </Button>,
+          <Button
+            key="apply"
+            type="primary"
+            loading={applyingInvoice}
+            className="!bg-[#FF8132] hover:!bg-[#EB5B00] border-none"
+            onClick={confirmApplyFromModal}
+          >
+            Confirm & apply
+          </Button>,
+        ]}
+      >
+        <Alert
+          type="info"
+          showIcon
+          className="mb-3"
+          message="Verify package size, total quantity, invoice price, and calculated unit cost before applying. Lines without a purchase qty/unit will be skipped."
+        />
+        <Table
+          size="small"
+          pagination={false}
+          rowKey="key"
+          dataSource={applyConfirmRows}
+          scroll={{ x: 900 }}
+          columns={[
+            {
+              title: 'Ingredient',
+              width: 200,
+              render: (_, row) => {
+                if (row.willCreate) {
+                  return (
+                    <div className="space-y-2">
+                      <div>
+                        <Tag color="orange">New</Tag> {row.line.raw_name || '—'}
+                      </div>
+                      {row.similar?.length ? (
+                        <div className="space-y-1">
+                          <div className="text-xs text-gray-500">
+                            Possible existing ingredient
+                          </div>
+                          <Select
+                            className="w-full"
+                            placeholder="Select existing…"
+                            allowClear
+                            disabled={row.createNew}
+                            value={row.createNew ? undefined : row.selectedSimilarId}
+                            options={row.similar.map((ing) => ({
+                              value: ing.id,
+                              label: ing.name,
+                            }))}
+                            onChange={(val) => {
+                              setApplyConfirmRows((prev) =>
+                                prev.map((r) =>
+                                  r.key === row.key
+                                    ? {
+                                        ...r,
+                                        selectedSimilarId: val || null,
+                                        createNew: !val,
+                                      }
+                                    : r
+                                )
+                              );
+                            }}
+                          />
+                          <Checkbox
+                            checked={row.createNew}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setApplyConfirmRows((prev) =>
+                                prev.map((r) =>
+                                  r.key === row.key
+                                    ? {
+                                        ...r,
+                                        createNew: checked,
+                                        selectedSimilarId: checked
+                                          ? null
+                                          : r.similar?.[0]?.id || null,
+                                      }
+                                    : r
+                                )
+                              );
+                            }}
+                          >
+                            Create new instead
+                          </Checkbox>
+                        </div>
+                      ) : (
+                        <div className="text-xs text-gray-500">Will create new</div>
+                      )}
+                    </div>
+                  );
+                }
+                return row.matched?.name || row.line.raw_name || '—';
+              },
+            },
+            {
+              title: 'Package size',
+              width: 120,
+              render: (_, row) => row.line.pack_size_label || '—',
+            },
+            {
+              title: 'Total qty',
+              width: 110,
+              render: (_, row) =>
+                row.basis?.qty > 0
+                  ? `${row.basis.qty} ${row.basis.unit}`
+                  : 'Missing',
+            },
+            {
+              title: 'Invoice price',
+              width: 110,
+              render: (_, row) => formatMoney(row.line.total_cost),
+            },
+            {
+              title: 'Unit cost',
+              width: 120,
+              render: (_, row) =>
+                row.derived
+                  ? formatUnitCost(row.derived.unitCost, row.derived.unitLabel)
+                  : '—',
+            },
+            {
+              title: 'Status',
+              width: 120,
+              render: (_, row) => {
+                if (row.incomplete) return <Tag color="red">Needs qty/unit</Tag>;
+                if (row.willCreate && row.createNew) return <Tag color="orange">Create</Tag>;
+                if (row.willCreate) return <Tag color="blue">Use existing</Tag>;
+                return <Tag color="green">Update cost</Tag>;
+              },
+            },
+          ]}
+        />
       </Modal>
 
       {/* Printed menu scan modal */}

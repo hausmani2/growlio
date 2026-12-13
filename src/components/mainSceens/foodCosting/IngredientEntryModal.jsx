@@ -32,7 +32,7 @@ import {
 import {
   createVendor,
   estimateIngredientYield,
-  fetchIngredients,
+  fetchAllIngredients,
 } from '../../../services/foodCostingApi';
 
 const PURCHASE_BY_OPTIONS = [
@@ -143,7 +143,7 @@ const HOVER_TIPS = {
     'Enter how much product is in each package, then choose the unit. Example: 2 pounds per bag.',
   contents_unit: 'Select the measurement for the amount above, such as Oz, lb, g, kg, Cup, Pint, Gal, mL, L, or Each.',
   recipe_unit:
-    'Select how you measure this ingredient in recipes. It must match the package type: weight with weight, volume with volume, or each with each. Gallons convert to fluid ounces.',
+    'Recommended units match the package (weight, volume, or each). You can pick Each for counted portions even when the package is weighed — Growlio then costs by package count, not weight.',
   use_all:
     'Yield is asked for every ingredient so draining, trim, peel, and cook loss are never missed. Choose whether you use the whole product.',
   usable_amount:
@@ -275,6 +275,32 @@ const compatibleRecipeUnitOptions = (contentsUnit) => {
   return matches.length ? matches : RECIPE_UNIT_OPTIONS;
 };
 
+const isRecipeUnitCompatible = (contentsUnit, recipeUnit) =>
+  convertUnits(1, contentsUnit, recipeUnit) != null;
+
+/** Recipe-unit options: recommended (convertible) first, then advanced overrides. */
+const recipeUnitSelectOptions = (contentsUnit) => {
+  const compatible = compatibleRecipeUnitOptions(contentsUnit);
+  const compatibleValues = new Set(compatible.map((opt) => opt.value));
+  const advanced = RECIPE_UNIT_OPTIONS.filter((opt) => !compatibleValues.has(opt.value));
+  if (!advanced.length) {
+    return compatible;
+  }
+  return [
+    {
+      label: 'Recommended for this package',
+      options: compatible,
+    },
+    {
+      label: 'Other (advanced)',
+      options: advanced.map((opt) => ({
+        ...opt,
+        label: opt.value === 'each' ? 'Each (count packages)' : opt.label,
+      })),
+    },
+  ];
+};
+
 const formatQty = (value) => {
   const n = Number(value);
   if (!Number.isFinite(n)) return '—';
@@ -318,9 +344,13 @@ const conversionSummary = (preview) => {
   if (preview.packageType) {
     parts.push(`${formatQty(inner)} ${packageWord(preview.packageType, inner)}`);
   }
-  parts.push(`${formatQty(contentsOne)} ${unitShortLabel(preview.contentsUnit)}`);
-  if (normalizeUnit(preview.recipeUnit) !== normalizeUnit(preview.contentsUnit)) {
-    parts.push(`${formatQty(preview.purchased)} ${unitShortLabel(preview.recipeUnit)}`);
+  if (preview.countBased) {
+    parts.push(`${formatQty(preview.purchased)} each (counted packages)`);
+  } else {
+    parts.push(`${formatQty(contentsOne)} ${unitShortLabel(preview.contentsUnit)}`);
+    if (normalizeUnit(preview.recipeUnit) !== normalizeUnit(preview.contentsUnit)) {
+      parts.push(`${formatQty(preview.purchased)} ${unitShortLabel(preview.recipeUnit)}`);
+    }
   }
   const recipeLabel = unitShortLabel(preview.recipeUnit);
   const cost = `Cost before prep = ${formatMoney(preview.cost)} / ${formatQty(preview.purchased)} ${recipeLabel} = $${preview.costBeforePrep.toFixed(4)} per ${recipeLabel}`;
@@ -422,7 +452,14 @@ const purchasePreview = (values) => {
   if (!(contents > 0) || !(cost >= 0) || Number.isNaN(cost)) return null;
   // Costing is always for 1 purchase unit. Pack qty is how many were bought.
   const totalContents = inner * contents;
-  const purchased = convertUnits(totalContents, contentsUnit, recipeUnit);
+  let purchased = convertUnits(totalContents, contentsUnit, recipeUnit);
+  let countBased = false;
+  // Advanced: recipe "each" when the package is weight/volume — cost by
+  // discrete packages inside the purchase unit (bags/cans), not by mass/volume.
+  if (!(purchased > 0) && EACH_UNITS.has(normalizeUnit(recipeUnit))) {
+    purchased = inner;
+    countBased = true;
+  }
   if (!(purchased > 0)) return null;
 
   let yieldPercent = null;
@@ -433,15 +470,20 @@ const purchasePreview = (values) => {
     yieldPercent = Number(values.yield_percent);
     usable = purchased * (yieldPercent / 100);
   } else if (Number(values.yield_usable_qty) > 0) {
-    const usableEach = convertUnits(
-      values.yield_usable_qty,
-      values.yield_usable_unit || contentsUnit,
-      recipeUnit
-    );
+    const usableUnit = values.yield_usable_unit || contentsUnit;
+    let usableEach = convertUnits(values.yield_usable_qty, usableUnit, recipeUnit);
+    if (!(usableEach > 0) && countBased && EACH_UNITS.has(normalizeUnit(usableUnit))) {
+      usableEach = Number(values.yield_usable_qty);
+    }
     if (usableEach > 0) {
-      usable = inner * usableEach;
-      const contentsEach = convertUnits(contents, contentsUnit, recipeUnit);
-      if (contentsEach > 0) yieldPercent = (usableEach / contentsEach) * 100;
+      if (countBased) {
+        usable = usableEach;
+        if (purchased > 0) yieldPercent = (usableEach / purchased) * 100;
+      } else {
+        usable = inner * usableEach;
+        const contentsEach = convertUnits(contents, contentsUnit, recipeUnit);
+        if (contentsEach > 0) yieldPercent = (usableEach / contentsEach) * 100;
+      }
     }
   }
 
@@ -460,6 +502,7 @@ const purchasePreview = (values) => {
     costUsable: usable > 0 ? cost / usable : null,
     purchaseLabel: values.purchase_unit_label || 'case',
     packageType: values.purchase_inner_pack_type || '',
+    countBased,
   };
 };
 
@@ -510,12 +553,15 @@ const IngredientEntryModal = ({
   focus = null,
   /** Prefill create-flow fields from an unmatched invoice line. */
   prefill = null,
+  /** Show "Save & Add Another" for bulk create (hidden when editing or attaching to a line). */
+  allowAddAnother = false,
 }) => {
   const [form] = Form.useForm();
   const [step, setStep] = useState(0);
   const [saving, setSaving] = useState(false);
   const [estimating, setEstimating] = useState(false);
   const [newCategory, setNewCategory] = useState('');
+  const [extraCategories, setExtraCategories] = useState([]);
   const [newVendorName, setNewVendorName] = useState('');
   const [addingVendor, setAddingVendor] = useState(false);
   const [extraSkus, setExtraSkus] = useState([]);
@@ -528,10 +574,14 @@ const IngredientEntryModal = ({
 
   const categoryOptions = useMemo(() => {
     const set = new Set(
-      ingredients.map((item) => String(item.category || '').trim()).filter(Boolean)
+      [
+        ...ingredients.map((item) => String(item.category || '').trim()),
+        ...extraCategories,
+        String(watched?.category || '').trim(),
+      ].filter(Boolean)
     );
-    return [...set].sort().map((value) => ({ value, label: value }));
-  }, [ingredients]);
+    return [...set].sort((a, b) => a.localeCompare(b)).map((value) => ({ value, label: value }));
+  }, [ingredients, extraCategories, watched?.category]);
 
   const vendorOptions = useMemo(
     () => vendors.map((vendor) => ({ value: vendor.id, label: vendor.name })),
@@ -558,7 +608,7 @@ const IngredientEntryModal = ({
   useEffect(() => {
     if (!open) return undefined;
     let cancelled = false;
-    fetchIngredients({ ordering: 'name', page: 1, pageSize: 500 })
+    fetchAllIngredients({ ordering: 'name' })
       .then((data) => {
         if (!cancelled) {
           setCatalogIngredients(
@@ -581,6 +631,7 @@ const IngredientEntryModal = ({
     setStep(focusStep);
     setLioNote('');
     setNewCategory('');
+    setExtraCategories([]);
     setNewVendorName('');
     setNameQuery('');
     form.resetFields();
@@ -631,10 +682,61 @@ const IngredientEntryModal = ({
     purchaseBy === 'each' ? 'Each unit contains' : 'Each case contains';
   const packContainsLabel = `Each ${innerLabel} contains`;
   const conversion = conversionSummary(preview);
-  const recipeUnitOptions = compatibleRecipeUnitOptions(watched.purchase_contents_unit);
+  const recipeUnitOptions = recipeUnitSelectOptions(watched.purchase_contents_unit);
+  const recipeUnitIsAdvanced =
+    Boolean(watched.standardized_unit) &&
+    !isRecipeUnitCompatible(
+      watched.purchase_contents_unit,
+      watched.standardized_unit
+    );
 
   const applyExistingIngredient = (item) => {
     onSaved?.({ useExisting: item });
+  };
+
+  const handleRecipeUnitChange = (nextUnit) => {
+    const contentsUnit = form.getFieldValue('purchase_contents_unit');
+    const previous = form.getFieldValue('standardized_unit');
+    if (isRecipeUnitCompatible(contentsUnit, nextUnit)) {
+      form.setFieldValue('standardized_unit', nextUnit);
+      setWatched((prev) => ({ ...prev, standardized_unit: nextUnit }));
+      return;
+    }
+
+    const packFamily = familyLabel(unitFamily(contentsUnit) || 'count');
+    const recipeFamily = familyLabel(unitFamily(nextUnit) || 'count');
+    const eachNote = EACH_UNITS.has(normalizeUnit(nextUnit))
+      ? ' Growlio will cost recipes by package count (bags/cans in the case), not by weight or volume.'
+      : '';
+
+    Modal.confirm({
+      title: 'Use an advanced recipe unit?',
+      content: (
+        <div className="text-sm text-gray-700 space-y-2">
+          <p className="m-0">
+            This package is measured as <strong>{packFamily}</strong>, but{' '}
+            <strong>{nextUnit}</strong> is <strong>{recipeFamily}</strong>.
+            {eachNote}
+          </p>
+          <p className="m-0 text-gray-500">
+            Recommended units stay safer for costing. Only continue if you really use
+            this ingredient by {nextUnit} in recipes.
+          </p>
+        </div>
+      ),
+      okText: `Use ${nextUnit}`,
+      cancelText: 'Keep recommended unit',
+      onOk: () => {
+        form.setFieldValue('standardized_unit', nextUnit);
+        setWatched((prev) => ({ ...prev, standardized_unit: nextUnit }));
+      },
+      onCancel: () => {
+        form.setFieldValue(
+          'standardized_unit',
+          previous || suggestedRecipeUnit(contentsUnit)
+        );
+      },
+    });
   };
 
   const goNext = async () => {
@@ -647,16 +749,25 @@ const IngredientEntryModal = ({
       if (step === 3) {
         const contentsUnit = form.getFieldValue('purchase_contents_unit');
         const recipeUnit = form.getFieldValue('standardized_unit');
-        if (convertUnits(1, contentsUnit, recipeUnit) == null) {
-          const suggested = suggestedRecipeUnit(contentsUnit);
-          if (convertUnits(1, contentsUnit, suggested) != null) {
-            form.setFieldValue('standardized_unit', suggested);
+        const previewForStep = purchasePreview(form.getFieldsValue(true));
+        if (!previewForStep) {
+          if (convertUnits(1, contentsUnit, recipeUnit) == null) {
+            const suggested = suggestedRecipeUnit(contentsUnit);
+            if (convertUnits(1, contentsUnit, suggested) != null) {
+              form.setFieldValue('standardized_unit', suggested);
+              message.warning(
+                `Switched recipe unit to ${suggested} so it matches this package.`
+              );
+            } else {
+              const packFamily = familyLabel(unitFamily(contentsUnit) || 'count');
+              const recipeFamily = familyLabel(unitFamily(recipeUnit) || 'count');
+              message.error(
+                `Cannot cost ${recipeFamily} from a ${packFamily} package. Pick a recommended recipe unit or Each (count packages).`
+              );
+              return;
+            }
           } else {
-            const packFamily = familyLabel(unitFamily(contentsUnit) || 'count');
-            const recipeFamily = familyLabel(unitFamily(recipeUnit) || 'count');
-            message.error(
-              `Recipe unit must match the package (${packFamily} to ${packFamily}). This package is ${packFamily}, but the recipe unit is ${recipeFamily}.`
-            );
+            message.error('Enter package contents and price to continue.');
             return;
           }
         }
@@ -669,7 +780,10 @@ const IngredientEntryModal = ({
 
   const handleAddVendor = async () => {
     const name = newVendorName.trim();
-    if (!name) return;
+    if (!name) {
+      message.warning('Enter a vendor name');
+      return;
+    }
     try {
       setAddingVendor(true);
       const created = await createVendor({ name });
@@ -732,7 +846,32 @@ const IngredientEntryModal = ({
     if (value === 'lio') handleLioEstimate();
   };
 
-  const handleSave = async () => {
+  const resetForAnotherIngredient = (keepCategory) => {
+    setStep(0);
+    setLioNote('');
+    setNewCategory('');
+    setExtraCategories((prev) => {
+      const next = [...prev];
+      if (keepCategory && !next.includes(keepCategory)) next.push(keepCategory);
+      return next;
+    });
+    setNewVendorName('');
+    setNameQuery('');
+    setExtraSkus([]);
+    form.resetFields();
+    form.setFieldsValue({
+      purchase_unit_label: 'case',
+      purchase_pack_qty: 1,
+      purchase_contents_unit: 'lb',
+      purchase_inner_pack_type: 'bag',
+      standardized_unit: 'oz',
+      is_catch_weight: false,
+      yield_usable_unit: 'lb',
+    });
+    setWatched(form.getFieldsValue(true));
+  };
+
+  const handleSave = async ({ addAnother = false } = {}) => {
     try {
       await form.validateFields(STEP_FIELDS[4]);
       const values = form.getFieldsValue(true);
@@ -790,7 +929,13 @@ const IngredientEntryModal = ({
       delete payload.yield_choice;
       delete payload.cost_per_standardized_unit;
       const saved = await saveIngredient(payload, editingIngredient);
-      onSaved?.(saved);
+      if (addAnother && !editingIngredient) {
+        message.success('Ingredient saved. Add another.');
+        resetForAnotherIngredient(saved?.category || values.category);
+        onSaved?.(saved, { addAnother: true });
+        return;
+      }
+      onSaved?.(saved, { addAnother: false });
     } catch (error) {
       if (error?.errorFields) return;
       const data = error?.response?.data;
@@ -807,9 +952,26 @@ const IngredientEntryModal = ({
 
   const addCategoryOption = () => {
     const value = newCategory.trim();
-    if (!value) return;
+    if (!value) {
+      message.warning('Enter a category name');
+      return;
+    }
+    setExtraCategories((current) => {
+      const exists = current.some(
+        (item) => item.toLowerCase() === value.toLowerCase()
+      );
+      if (exists) return current;
+      const fromIngredients = ingredients.some(
+        (item) =>
+          String(item.category || '').trim().toLowerCase() === value.toLowerCase()
+      );
+      if (fromIngredients) return current;
+      return [...current, value];
+    });
     form.setFieldValue('category', value);
+    setWatched((prev) => ({ ...prev, category: value }));
     setNewCategory('');
+    message.success(`Added category “${value}”`);
   };
 
   return (
@@ -827,20 +989,34 @@ const IngredientEntryModal = ({
       footer={
         <div className="flex justify-between">
           <Button onClick={onCancel}>Cancel</Button>
-          <Space>
+          <Space wrap>
             {step > 0 ? <Button onClick={() => setStep(step - 1)}>Back</Button> : null}
             {step < 4 ? (
               <Button type="primary" className="!bg-[#FF8132] border-none" onClick={goNext}>
                 Next
               </Button>
+            ) : allowAddAnother && !editingIngredient ? (
+              <>
+                <Button loading={saving} onClick={() => handleSave({ addAnother: false })}>
+                  Save & Exit
+                </Button>
+                <Button
+                  type="primary"
+                  className="!bg-[#FF8132] border-none"
+                  loading={saving}
+                  onClick={() => handleSave({ addAnother: true })}
+                >
+                  Save & Add Another
+                </Button>
+              </>
             ) : (
               <Button
                 type="primary"
                 className="!bg-[#FF8132] border-none"
                 loading={saving}
-                onClick={handleSave}
+                onClick={() => handleSave({ addAnother: false })}
               >
-                Save ingredient
+                {editingIngredient ? 'Save ingredient' : 'Save & Exit'}
               </Button>
             )}
           </Space>
@@ -885,14 +1061,25 @@ const IngredientEntryModal = ({
                 <>
                   {menu}
                   <Divider className="my-2" />
-                  <Space className="px-2 pb-2">
+                  <Space className="px-2 pb-2 w-full" onMouseDown={(e) => e.stopPropagation()}>
                     <Input
                       placeholder="New category"
                       value={newCategory}
                       onChange={(e) => setNewCategory(e.target.value)}
-                      onPressEnter={addCategoryOption}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      onPressEnter={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        addCategoryOption();
+                      }}
                     />
-                    <Button icon={<PlusOutlined />} onClick={addCategoryOption}>
+                    <Button
+                      type="primary"
+                      icon={<PlusOutlined />}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={addCategoryOption}
+                    >
                       Add
                     </Button>
                   </Space>
@@ -973,16 +1160,24 @@ const IngredientEntryModal = ({
                     <>
                       {menu}
                       <Divider className="my-2" />
-                      <Space className="px-2 pb-2">
+                      <Space className="px-2 pb-2 w-full" onMouseDown={(e) => e.stopPropagation()}>
                         <Input
                           placeholder="New vendor"
                           value={newVendorName}
                           onChange={(e) => setNewVendorName(e.target.value)}
-                          onPressEnter={handleAddVendor}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          onPressEnter={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleAddVendor();
+                          }}
                         />
                         <Button
+                          type="primary"
                           icon={<PlusOutlined />}
                           loading={addingVendor}
+                          onMouseDown={(e) => e.preventDefault()}
                           onClick={handleAddVendor}
                         >
                           Add
@@ -1167,12 +1362,29 @@ const IngredientEntryModal = ({
             }
             rules={[{ required: true, message: 'Required' }]}
           >
-            <Select options={recipeUnitOptions} />
+            <Select
+              options={recipeUnitOptions}
+              onChange={handleRecipeUnitChange}
+            />
           </Form.Item>
-          <p className="text-gray-500 text-xs -mt-2 mb-4">
-            Recipe unit has to match the package: weight (lb, oz, g) with ounces or grams,
-            volume (gal, cup, mL) with ounces or mL, and each with each.
+          <p className="text-gray-500 text-xs -mt-2 mb-3">
+            Recommended units match the package (weight → oz/g, volume → oz/mL, count → each).
+            Need Each for counted portions from a weighed package? Choose it under{' '}
+            <span className="font-medium text-gray-700">Other (advanced)</span>.
           </p>
+          {recipeUnitIsAdvanced ? (
+            <Alert
+              type="warning"
+              showIcon
+              className="mb-4"
+              message="Advanced recipe unit"
+              description={
+                preview?.countBased
+                  ? `Costing uses package count (${formatQty(preview.purchased)} each in this purchase unit), not ${unitShortLabel(watched.purchase_contents_unit)}. Double-check recipe quantities use “each”.`
+                  : 'This recipe unit does not convert directly from the package measure. Confirm costing before saving.'
+              }
+            />
+          ) : null}
           {preview && conversion.chain ? (
             <Alert
               type="success"

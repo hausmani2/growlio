@@ -286,9 +286,59 @@ const KeyFindingsActionPlan = ({
       };
     };
 
+    const buildCogsWeekOutlook = () => {
+      const block =
+        analysis?.metrics_snapshot?.weekly_recovery_authority?.cogs_outlook ||
+        analysis?.metrics_snapshot?.daily_week_progress?.cogs_outlook;
+      if (!block) return null;
+      const current = formatMoney(block.current_cogs);
+      const wtd = formatMoney(block.week_to_date_cogs);
+      const wtdPct = formatPct(block.week_to_date_pct_of_sales);
+      const target = formatPct(block.weekly_target_pct);
+      const allowance = formatMoney(block.weekly_allowance);
+      const remaining = Number(block.remaining_to_spend);
+      const remainingLabel = formatMoney(remaining);
+      const forecast = formatMoney(block.forecasted_week_sales);
+      let insight = '';
+      if (block.on_track) {
+        insight = `Food cost is on track for the week based on forecasted sales${
+          forecast ? ` (${forecast})` : ''
+        }.`;
+        if (remainingLabel && remaining > 0.5) {
+          insight += ` About ${remainingLabel} left to spend this week to stay at or under ${
+            target || 'target'
+          }${allowance ? ` (${allowance} allowance)` : ''}.`;
+        }
+      } else {
+        insight = `Week-to-date food cost is ${formatMoney(
+          Math.abs(remaining || 0)
+        )} over the weekly allowance based on forecasted sales${
+          forecast ? ` (${forecast})` : ''
+        }. A large delivery day can spike one day — judge COGS on the full week.`;
+      }
+      return {
+        this_week_label: 'Current COGS',
+        this_week: current || '—',
+        month_to_date_label: 'Week to Date COGS',
+        month_to_date: [wtd, wtdPct && `${wtdPct} of sales`].filter(Boolean).join(' · '),
+        monthly_target_label: 'Weekly Target',
+        monthly_target: [target && `≤ ${target}`, allowance && `${allowance} on forecasted sales`]
+          .filter(Boolean)
+          .join(' · '),
+        insight,
+      };
+    };
+
     const enrich = (items) =>
       (items || []).map((item) => {
         const metric = String(item?.metric || '').toLowerCase();
+        if (metric === 'cogs' || metric === 'food_cost' || metric === 'food') {
+          if (item.period_outlook?.this_week || item.period_outlook?.month_to_date) {
+            return { ...item, daily_target: '' };
+          }
+          const period_outlook = buildCogsWeekOutlook();
+          return period_outlook ? { ...item, period_outlook, daily_target: '' } : item;
+        }
         if (
           metric !== 'rent' &&
           metric !== 'expenses' &&
@@ -508,19 +558,25 @@ const KeyFindingsActionPlan = ({
                           <div className="rounded-lg bg-slate-50 border border-slate-100 px-2.5 py-2 mb-2 space-y-1">
                             {item.period_outlook.this_week ? (
                               <p className="text-xs text-gray-800 m-0">
-                                <span className="font-medium">This Week: </span>
+                                <span className="font-medium">
+                                  {item.period_outlook.this_week_label || 'This Week'}:{' '}
+                                </span>
                                 {item.period_outlook.this_week}
                               </p>
                             ) : null}
                             {item.period_outlook.month_to_date ? (
                               <p className="text-xs text-gray-800 m-0">
-                                <span className="font-medium">Month to Date: </span>
+                                <span className="font-medium">
+                                  {item.period_outlook.month_to_date_label || 'Month to Date'}:{' '}
+                                </span>
                                 {item.period_outlook.month_to_date}
                               </p>
                             ) : null}
                             {item.period_outlook.monthly_target ? (
                               <p className="text-xs text-gray-800 m-0">
-                                <span className="font-medium">Monthly Target: </span>
+                                <span className="font-medium">
+                                  {item.period_outlook.monthly_target_label || 'Monthly Target'}:{' '}
+                                </span>
                                 {item.period_outlook.monthly_target}
                               </p>
                             ) : null}

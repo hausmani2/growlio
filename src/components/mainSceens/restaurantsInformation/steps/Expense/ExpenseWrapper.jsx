@@ -21,6 +21,11 @@ import {
     SETUP_LATER_DISCLAIMER,
 } from "../../../../../utils/onboardingUtils";
 import { DEFAULT_EXPENSES } from "../../../../../utils/simulationUtils";
+import {
+    buildDefaultExpenseCategoryByName,
+    resolveExpenseCategory,
+    mergeMissingDefaultExpenseFields,
+} from "../../../../../utils/expenseInitUtils";
 
 const AUTO_SAVE_DEBOUNCE_MS = 1000;
 
@@ -246,11 +251,15 @@ const ExpenseWrapperContent = () => {
             return;
         }
 
-        const dynamicExpenses = allCosts.map((cost, index) => {
-            const category = cost.category || "Other";
+        const categoryByName = buildDefaultExpenseCategoryByName(DEFAULT_EXPENSES);
+        let dynamicExpenses = allCosts.map((cost, index) => {
             const rawName = cost.name || "";
+            const resolvedCategory = resolveExpenseCategory(
+                { ...cost, label: rawName },
+                categoryByName
+            );
             const isJanitorialSupplies =
-                String(category).trim().toLowerCase().includes("janitor") &&
+                String(resolvedCategory).trim().toLowerCase().includes("janitor") &&
                 String(rawName).trim().toLowerCase() === "supplies";
             return {
             id: cost.id || `loc-${selectedLocationId}-${index}`,
@@ -264,9 +273,32 @@ const ExpenseWrapperContent = () => {
                 "monthly",
             is_active: cost.is_active !== undefined ? cost.is_active : true,
             is_value_type: cost.is_value_type !== undefined ? cost.is_value_type : true,
-            category,
+            category: resolvedCategory,
         };
         });
+
+        // Older/partial saves often only keep a few rows (or blank categories → Other).
+        // Merge missing defaults as inactive so full category list stays visible.
+        dynamicExpenses = mergeMissingDefaultExpenseFields(
+            dynamicExpenses,
+            DEFAULT_EXPENSES,
+            (expense, index) => ({
+                id: `default-merge-${selectedLocationId}-${index}-${expense.name}`,
+                label:
+                    String(expense.category || "").toLowerCase().includes("janitor") &&
+                    String(expense.name || "").toLowerCase() === "supplies"
+                        ? "Janitorial Supplies"
+                        : expense.name,
+                value: expense.amount != null ? String(expense.amount) : "0",
+                key: `dynamic_expense_default_merge_${selectedLocationId}_${index}`,
+                expense_type:
+                    expense.fixed_expense_type === "WEEKLY" ? "weekly" : "monthly",
+                is_active: false,
+                is_value_type:
+                    expense.is_value_type !== undefined ? expense.is_value_type : true,
+                category: expense.category || "Other",
+            })
+        );
 
         const WEEKS_PER_MONTH = 4.33;
         const totalExpense = dynamicExpenses.reduce((sum, field) => {
