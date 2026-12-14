@@ -154,10 +154,18 @@ export const computeInvoiceLineUnitCost = (line, matchedIngredient) => {
   const target =
     matchedIngredient?.standardized_unit || suggestedRecipeUnit(basis.unit);
   const purchased = convertUnits(basis.qty, basis.unit, target);
-  if (!(purchased > 0)) return null;
+  if (purchased > 0) {
+    return {
+      unitCost: total / purchased,
+      unitLabel: target,
+      totalQty: basis.qty,
+      purchaseUnit: basis.unit,
+    };
+  }
+  // e.g. buying kg of an ingredient stored as "each" — still show $/the unit they entered
   return {
-    unitCost: total / purchased,
-    unitLabel: target,
+    unitCost: total / basis.qty,
+    unitLabel: basis.unit,
     totalQty: basis.qty,
     purchaseUnit: basis.unit,
   };
@@ -244,4 +252,27 @@ export const formatUnitCost = (value, unitLabel) => {
   const n = Number(value);
   if (!Number.isFinite(n)) return '—';
   return `$${n.toFixed(4)}${unitLabel ? `/${unitLabel}` : ''}`;
+};
+
+export const invoiceLineKind = (line) => {
+  const classification =
+    line?.item_classification || (line?.is_non_food ? 'non_food' : 'ingredient');
+  if (classification === 'non_food' || (line?.is_non_food && classification !== 'packaging')) {
+    return 'non_food';
+  }
+  const matchedId = line?.ingredient_id || line?.ingredient;
+  return matchedId ? 'matched' : 'unmatched';
+};
+
+export const invoiceReviewGroups = (lines = []) => {
+  const food = lines.filter((line) => invoiceLineKind(line) !== 'non_food');
+  const matched = food.filter((line) => invoiceLineKind(line) === 'matched');
+  const unmatched = food.filter((line) => invoiceLineKind(line) === 'unmatched');
+  return {
+    total: food.length,
+    matched,
+    unmatched,
+    matchedCount: matched.length,
+    unmatchedCount: unmatched.length,
+  };
 };

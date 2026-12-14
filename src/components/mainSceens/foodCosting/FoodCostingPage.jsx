@@ -6,6 +6,7 @@ import {
   Card,
   Checkbox,
   Col,
+  Collapse,
   Form,
   Input,
   InputNumber,
@@ -80,10 +81,14 @@ import {
   computeInvoiceLineUnitCost,
   formatMoney,
   formatUnitCost,
+  invoiceLineKind,
+  invoiceReviewGroups,
   linePurchaseBasis,
   parsePackSizeLabel,
   similarIngredients,
 } from './invoiceApplyHelpers';
+import InvoiceReviewOutcome from './InvoiceReviewOutcome';
+import InvoiceApplyConfirm from './InvoiceApplyConfirm';
 import { isApiTimeoutError } from '../../../utils/axiosInterceptors';
 import {
   ACCEPT_IMAGE_OR_PDF,
@@ -673,6 +678,8 @@ const FoodCostingPage = () => {
   const [applyConfirmOpen, setApplyConfirmOpen] = useState(false);
   const [applyConfirmCreateMissing, setApplyConfirmCreateMissing] = useState(false);
   const [applyConfirmRows, setApplyConfirmRows] = useState([]);
+  const [invoiceReviewPhase, setInvoiceReviewPhase] = useState('review');
+  const [invoiceApplySnapshot, setInvoiceApplySnapshot] = useState(null);
   const [ingredientPrefill, setIngredientPrefill] = useState(null);
   const [invoiceLineAddingIndex, setInvoiceLineAddingIndex] = useState(null);
   const [extraMatchIngredients, setExtraMatchIngredients] = useState([]);
@@ -1412,7 +1419,36 @@ const FoodCostingPage = () => {
         };
       })
     );
+    setInvoiceReviewPhase('review');
+    setInvoiceApplySnapshot(null);
     setInvoiceReviewOpen(true);
+  };
+
+  const closeInvoiceReview = (returnToMenu = false) => {
+    setInvoiceReviewOpen(false);
+    setExtraMatchIngredients([]);
+    setInvoiceReviewPhase('review');
+    setInvoiceApplySnapshot(null);
+    if (returnToMenu) handleTabChange('dashboard');
+  };
+
+  const assignInvoiceLineMatch = (index, ingredientId) => {
+    const record = invoiceLines[index];
+    if (!record) return;
+    const matched = findIngredientById(ingredientId);
+    const classification =
+      record?.item_classification || (record?.is_non_food ? 'non_food' : 'ingredient');
+    let updated = withMatchedIngredientFields(record, matched, ingredientId || null);
+    if (matched?.item_type === 'packaging') {
+      updated = { ...updated, item_classification: 'packaging', is_non_food: false };
+    } else if (matched) {
+      updated = { ...updated, item_classification: 'ingredient', is_non_food: false };
+    } else {
+      updated = { ...updated, item_classification: classification, is_non_food: false };
+    }
+    const next = [...invoiceLines];
+    next[index] = updated;
+    setInvoiceLines(next);
   };
 
   const unwrapSavedIngredient = (result) => {
@@ -1574,8 +1610,9 @@ const FoodCostingPage = () => {
   const buildApplyConfirmRows = (createMissing) => {
     const catalog = [...extraMatchIngredients, ...ingredients];
     return invoiceLines
-      .filter((line) => lineNeedsPurchaseBasis(line))
-      .map((line, index) => {
+      .map((line, index) => ({ line, index }))
+      .filter(({ line }) => lineNeedsPurchaseBasis(line))
+      .map(({ line, index }) => {
         const matched = findIngredientById(line.ingredient_id);
         const derived = computeInvoiceLineUnitCost(line, matched);
         const basis = linePurchaseBasis(line);
@@ -1592,8 +1629,8 @@ const FoodCostingPage = () => {
           basis,
           willCreate,
           similar,
-          selectedSimilarId: similar[0]?.id || null,
-          createNew: similar.length === 0,
+          selectedSimilarId: null,
+          createNew: true,
           incomplete: !(basis.qty > 0 && basis.unit),
         };
       });
@@ -1609,6 +1646,25 @@ const FoodCostingPage = () => {
     setApplyConfirmCreateMissing(createMissing);
     setApplyConfirmRows(rows);
     setApplyConfirmOpen(true);
+  };
+
+  const patchApplyConfirmRow = (key, linePatch = {}, extra = {}) => {
+    setApplyConfirmRows((prev) =>
+      prev.map((row) => {
+        if (row.key !== key) return row;
+        const line = { ...row.line, ...linePatch };
+        const basis = linePurchaseBasis(line);
+        const derived = computeInvoiceLineUnitCost(line, row.matched);
+        return {
+          ...row,
+          ...extra,
+          line,
+          basis,
+          derived,
+          incomplete: !(basis.qty > 0 && basis.unit),
+        };
+      })
+    );
   };
 
   const handleCreateInvoice = async () => {
@@ -1705,13 +1761,23 @@ const FoodCostingPage = () => {
       setReviewInvoiceDate(
         updated?.invoice_date ? String(updated.invoice_date).slice(0, 10) : ''
       );
-      setInvoiceLines(
-        (updated.lines || []).map((line) => ({
-          ...line,
-          ingredient_id: line.ingredient || null,
-        }))
-      );
-      message.success('Invoice updated');
+      const nextLines = (updated.lines || invoiceLines).map((line) => ({
+        ...line,
+        ingredient_id: line.ingredient || line.ingredient_id || null,
+      }));
+      setInvoiceLines(nextLines);
+      const groups = invoiceReviewGroups(nextLines);
+      setInvoiceApplySnapshot({
+        updatedCount: 0,
+        createdCount: 0,
+        skippedCount: 0,
+        updatedNames: [],
+        createdNames: [],
+        remaining: groups.unmatched,
+        savedOnly: true,
+      });
+      setInvoiceReviewPhase('result');
+      message.success('Matches saved. No prices were changed.');
       refresh(['dashboard', 'invoices']);
     } catch (error) {
       message.error(error?.response?.data?.error || 'Failed to update invoice');
@@ -1751,30 +1817,53 @@ const FoodCostingPage = () => {
       const updatedCount = result?.updated_ingredient_ids?.length || 0;
       const createdCount = result?.created_ingredient_ids?.length || 0;
       const skippedCount = result?.skipped_line_ids?.length || 0;
-      const parts = [`Updated ${updatedCount}`];
-      if (createdCount) parts.push(`created ${createdCount}`);
-      if (skippedCount) {
-        parts.push(`${skippedCount} skipped (need qty/unit)`);
-      }
-      message.success(parts.join(' · '));
       const nextInvoice = result.invoice || updated;
+      const nextLines = (nextInvoice?.lines || []).map((line) => {
+        const parsed = parsePackSizeLabel(line.pack_size_label);
+        return {
+          ...line,
+          ingredient_id: line.ingredient || line.ingredient_id || null,
+          contents_qty: parsed.qty,
+          contents_unit: parsed.unit || '',
+        };
+      });
+      const skippedIds = new Set(result?.skipped_line_ids || []);
+      const remaining = nextLines.filter((line) => {
+        if (invoiceLineKind(line) === 'non_food') return false;
+        if (invoiceLineKind(line) === 'unmatched') return true;
+        return skippedIds.has(line.id);
+      });
+      const nameForId = (id, fallback) => {
+        const line = nextLines.find(
+          (row) => String(row.ingredient_id || row.ingredient) === String(id)
+        );
+        const ing = findIngredientById(id);
+        return {
+          id,
+          name: ing?.name || line?.raw_name || fallback,
+          detail: line ? formatMoney(line.total_cost) : fallback,
+        };
+      };
+      setInvoiceApplySnapshot({
+        updatedCount,
+        createdCount,
+        skippedCount,
+        updatedNames: (result?.updated_ingredient_ids || []).map((id) =>
+          nameForId(id, 'Updated')
+        ),
+        createdNames: (result?.created_ingredient_ids || []).map((id) =>
+          nameForId(id, 'Created')
+        ),
+        remaining,
+      });
       setSelectedInvoice(nextInvoice);
       setReviewInvoiceNumber(nextInvoice?.invoice_number || '');
       setReviewInvoiceDate(
         nextInvoice?.invoice_date ? String(nextInvoice.invoice_date).slice(0, 10) : ''
       );
-      setInvoiceLines(
-        (nextInvoice?.lines || []).map((line) => {
-          const parsed = parsePackSizeLabel(line.pack_size_label);
-          return {
-            ...line,
-            ingredient_id: line.ingredient || null,
-            contents_qty: parsed.qty,
-            contents_unit: parsed.unit || '',
-          };
-        })
-      );
+      setInvoiceLines(nextLines);
       setApplyConfirmOpen(false);
+      setInvoiceReviewPhase('result');
       refresh(['dashboard', 'invoices', 'ingredients', 'menu']);
     } catch (error) {
       message.error(error?.response?.data?.error || 'Failed to apply invoice costs');
@@ -1805,13 +1894,15 @@ const FoodCostingPage = () => {
 
     const nextLines = invoiceLines.map((line, index) => {
       const row = applyConfirmRows.find((r) => r.index === index);
-      if (!row?.willCreate) return line;
-      if (!row.createNew && row.selectedSimilarId) {
-        const chosen = findIngredientById(row.selectedSimilarId) ||
+      if (!row) return line;
+      let next = { ...line, ...row.line };
+      if (row.willCreate && !row.createNew && row.selectedSimilarId) {
+        const chosen =
+          findIngredientById(row.selectedSimilarId) ||
           row.similar?.find((s) => String(s.id) === String(row.selectedSimilarId));
-        return withMatchedIngredientFields(line, chosen, row.selectedSimilarId);
+        next = withMatchedIngredientFields(next, chosen, row.selectedSimilarId);
       }
-      return line;
+      return next;
     });
     setInvoiceLines(nextLines);
 
@@ -3621,7 +3712,7 @@ const FoodCostingPage = () => {
                   className="mb-4"
                   type="info"
                   showIcon
-                  message="Upload a vendor invoice photo (LIO can extract lines) or enter lines manually. Match ingredients, then apply costs."
+                  message="Upload a vendor invoice photo (LIO can extract lines) or enter lines manually. After you apply prices, Growlio shows what changed and what still needs review."
                 />
                 <Table
                   rowKey="id"
@@ -4643,7 +4734,7 @@ const FoodCostingPage = () => {
           className="mb-4"
           type="info"
           showIcon
-          message="LIO can read invoice photos, detect invoice # and date, and create draft line items. Confirm #/date on Review & apply, then apply costs."
+          message="LIO can read invoice photos, detect invoice # and date, and create draft line items. After the photo, review matches, then apply. Growlio will tell you what changed and what still needs a decision."
         />
         <Form
           form={invoiceForm}
@@ -4780,28 +4871,54 @@ const FoodCostingPage = () => {
       {/* Invoice review modal */}
       <Modal
         title={
-          selectedInvoice
-            ? `Review invoice ${selectedInvoice.invoice_number || `#${selectedInvoice.id}`}`
-            : 'Review invoice'
+          invoiceReviewPhase === 'result'
+            ? invoiceApplySnapshot?.savedOnly
+              ? 'Matches saved'
+              : invoiceApplySnapshot?.remaining?.length
+                ? 'Prices updated'
+                : 'Invoice complete'
+            : selectedInvoice
+              ? `Review invoice ${selectedInvoice.invoice_number || `#${selectedInvoice.id}`}`
+              : 'Review invoice'
         }
         open={invoiceReviewOpen}
-        onCancel={() => {
-          setInvoiceReviewOpen(false);
-          setExtraMatchIngredients([]);
-        }}
+        onCancel={() => closeInvoiceReview(false)}
         width={1100}
         footer={null}
         destroyOnClose
       >
-        {selectedInvoice ? (
+        {selectedInvoice && invoiceReviewPhase === 'result' ? (
+          <InvoiceReviewOutcome
+            snapshot={invoiceApplySnapshot}
+            remaining={invoiceApplySnapshot?.remaining || []}
+            onReviewRemaining={() => setInvoiceReviewPhase('review')}
+            onDone={() => closeInvoiceReview(true)}
+          />
+        ) : selectedInvoice ? (
           <div className="space-y-4">
-            <Alert
-              type="info"
-              showIcon
-              message={`${selectedInvoice.vendor_name || 'Vendor'} · status: ${String(
-                selectedInvoice.status || ''
-              ).replaceAll('_', ' ')}`}
-            />
+            {(() => {
+              const groups = invoiceReviewGroups(invoiceLines);
+              return (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+                  <p className="m-0 text-sm font-semibold text-emerald-900">
+                    LIO found {groups.matchedCount} {groups.matchedCount === 1 ? 'match' : 'matches'}
+                    {groups.unmatchedCount
+                      ? ` · ${groups.unmatchedCount} ${groups.unmatchedCount === 1 ? 'needs' : 'need'} review`
+                      : ''}
+                  </p>
+                  <p className="mt-1 mb-0 text-xs text-emerald-700">
+                    {groups.total} {groups.total === 1 ? 'item' : 'items'}
+                    {groups.matchedCount ? ` · ${groups.matchedCount} matched` : ''}
+                    {groups.unmatchedCount ? ` · ${groups.unmatchedCount} needs review` : ''}
+                  </p>
+                  <p className="mt-1 mb-0 text-sm text-emerald-800">
+                    {groups.unmatchedCount
+                      ? `${groups.unmatchedCount === 1 ? 'One item needs' : `${groups.unmatchedCount} items need`} your decision. Matched prices can be applied now. Unmatched items stay until you match or create them.`
+                      : 'Review the matches, then update prices. LIO does not create ingredients unless you choose Apply + create.'}
+                  </p>
+                </div>
+              );
+            })()}
             <Row gutter={12}>
               <Col span={12}>
                 <div className="mb-1 text-sm font-medium text-gray-700">Invoice #</div>
@@ -4841,6 +4958,92 @@ const FoodCostingPage = () => {
                 ) : null}
               </Col>
             </Row>
+            {(() => {
+              const groups = invoiceReviewGroups(invoiceLines);
+              return (
+                <>
+                  {groups.matchedCount ? (
+                    <div>
+                      <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Matched items
+                      </p>
+                      <div className="space-y-2">
+                        {groups.matched.map((line) => (
+                          <div
+                            key={line.id || line.raw_name}
+                            className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2"
+                          >
+                            <div>
+                              <p className="m-0 font-medium text-slate-800">{line.raw_name || 'Unnamed item'}</p>
+                              <p className="m-0 text-xs text-slate-500">
+                                {line.pack_size_label || '—'}
+                                {line.total_cost != null ? ` · ${formatMoney(line.total_cost)}` : ''}
+                              </p>
+                            </div>
+                            <Tag color="green">Matched</Tag>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                  {groups.unmatchedCount ? (
+                    <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3">
+                      <p className="m-0 font-semibold text-orange-900">
+                        Needs review · {groups.unmatchedCount} {groups.unmatchedCount === 1 ? 'item' : 'items'}
+                      </p>
+                      <p className="mt-1 mb-3 text-sm text-orange-800">
+                        No match found. Choose an existing ingredient or create one. LIO will not add it until you confirm.
+                      </p>
+                      <div className="space-y-3">
+                        {groups.unmatched.map((line) => {
+                          const index = invoiceLines.findIndex(
+                            (row) => (row.id && row.id === line.id) || row === line
+                          );
+                          return (
+                            <div
+                              key={line.id || line.raw_name}
+                              className="rounded-lg border border-orange-200 bg-white px-3 py-3"
+                            >
+                              <p className="m-0 font-medium text-slate-800">{line.raw_name || 'Unnamed item'}</p>
+                              <p className="mb-2 mt-0 text-xs text-slate-500">
+                                {line.pack_size_label || '—'}
+                                {line.total_cost != null ? ` · ${formatMoney(line.total_cost)}` : ''}
+                              </p>
+                              <div className="flex flex-wrap gap-2">
+                                <Select
+                                  allowClear
+                                  showSearch
+                                  placeholder="Match existing"
+                                  className="min-w-[220px] flex-1"
+                                  optionFilterProp="label"
+                                  options={invoiceMatchOptionsFor(line)}
+                                  value={line.ingredient_id || undefined}
+                                  onChange={(val) => assignInvoiceLineMatch(index, val || null)}
+                                />
+                                <Button
+                                  type="primary"
+                                  className="!bg-[#16a34a] hover:!bg-[#15803d] border-none"
+                                  onClick={() => openAddIngredientFromInvoiceLine(line, index)}
+                                >
+                                  Create ingredient
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+                </>
+              );
+            })()}
+            <Collapse
+              defaultActiveKey={[]}
+              items={[
+                {
+                  key: 'details',
+                  label: 'Edit quantities, units, and all line details',
+                  children: (
             <Table
               rowKey="id"
               size="small"
@@ -4977,7 +5180,12 @@ const FoodCostingPage = () => {
                   },
                 },
                 {
-                  title: 'Package size',
+                  title: (
+                    <span>
+                      Package size
+                      <TooltipIcon text="What the vendor wrote on the invoice for one pack, like 64 lb bag or 6 x 5 lb. This is a label, not how many packs you bought." />
+                    </span>
+                  ),
                   dataIndex: 'pack_size_label',
                   width: 120,
                   render: (value, record, index) =>
@@ -4986,15 +5194,10 @@ const FoodCostingPage = () => {
                         value={value || ''}
                         placeholder="e.g. 6 lb"
                         onChange={(e) => {
-                          const pack = e.target.value;
-                          const parsed = parsePackSizeLabel(pack);
                           const next = [...invoiceLines];
                           next[index] = {
                             ...record,
-                            pack_size_label: pack,
-                            contents_qty:
-                              parsed.qty != null ? parsed.qty : record.contents_qty,
-                            contents_unit: parsed.unit || record.contents_unit,
+                            pack_size_label: e.target.value,
                           };
                           setInvoiceLines(next);
                         }}
@@ -5004,7 +5207,12 @@ const FoodCostingPage = () => {
                     ),
                 },
                 {
-                  title: 'Qty / pkg',
+                  title: (
+                    <span>
+                      Qty / pkg
+                      <TooltipIcon text="How much usable product is inside one package. Example: a case of 6 lb bags → 6. This is not the same as Package size or Total qty." />
+                    </span>
+                  ),
                   dataIndex: 'contents_qty',
                   width: 90,
                   render: (value, record, index) =>
@@ -5015,16 +5223,10 @@ const FoodCostingPage = () => {
                         min={0}
                         value={Number(value) > 0 ? Number(value) : null}
                         onChange={(val) => {
-                          const unit = record.contents_unit || 'lb';
                           const next = [...invoiceLines];
                           next[index] = {
                             ...record,
                             contents_qty: val,
-                            contents_unit: unit,
-                            pack_size_label:
-                              val > 0
-                                ? `${val} ${unit}`
-                                : record.pack_size_label,
                           };
                           setInvoiceLines(next);
                         }}
@@ -5034,7 +5236,12 @@ const FoodCostingPage = () => {
                     ),
                 },
                 {
-                  title: 'Total qty',
+                  title: (
+                    <span>
+                      Total qty
+                      <TooltipIcon text="How many units you bought on this invoice. Unit cost uses this number plus Unit: Total $ ÷ Total qty." />
+                    </span>
+                  ),
                   dataIndex: 'actual_weight',
                   width: 90,
                   render: (value, record, index) =>
@@ -5062,7 +5269,12 @@ const FoodCostingPage = () => {
                     ),
                 },
                 {
-                  title: 'Unit',
+                  title: (
+                    <span>
+                      Unit
+                      <TooltipIcon text="The unit for Total qty. Example: 2 each, 2 g, or 4 kg. Unit cost is Total $ divided by this amount." />
+                    </span>
+                  ),
                   dataIndex: 'actual_weight_unit',
                   width: 100,
                   render: (value, record, index) =>
@@ -5077,15 +5289,9 @@ const FoodCostingPage = () => {
                         options={PURCHASE_UNIT_OPTIONS}
                         onChange={(val) => {
                           const next = [...invoiceLines];
-                          const contentsQty = record.contents_qty;
                           next[index] = {
                             ...record,
                             actual_weight_unit: val,
-                            contents_unit: val,
-                            pack_size_label:
-                              contentsQty > 0
-                                ? `${contentsQty} ${val}`
-                                : record.pack_size_label,
                           };
                           setInvoiceLines(next);
                         }}
@@ -5115,7 +5321,12 @@ const FoodCostingPage = () => {
                   ),
                 },
                 {
-                  title: 'Unit cost',
+                  title: (
+                    <span>
+                      Unit cost
+                      <TooltipIcon text="Invoice price per unit: Total $ ÷ Total qty. Shows in the Unit you picked. If that unit can convert to the ingredient’s recipe unit, it shows that instead." />
+                    </span>
+                  ),
                   dataIndex: 'cost_per_oz',
                   width: 110,
                   render: (_, record) => {
@@ -5134,22 +5345,32 @@ const FoodCostingPage = () => {
                 },
               ]}
             />
-            <Space wrap>
-              <Button loading={savingInvoice} onClick={handleSaveInvoiceLines}>
-                Save matches
-              </Button>
+                  ),
+                },
+              ]}
+            />
+            {(() => {
+              const groups = invoiceReviewGroups(invoiceLines);
+              return (
+            <Space wrap className="w-full">
               <Button
                 type="primary"
                 loading={applyingInvoice}
                 className="!bg-[#FF8132] hover:!bg-[#EB5B00] border-none"
                 onClick={() => openApplyConfirm(false)}
+                disabled={!groups.matchedCount}
               >
-                Apply costs
+                Update {groups.matchedCount} matched {groups.matchedCount === 1 ? 'price' : 'prices'}
               </Button>
               <Button loading={applyingInvoice} onClick={() => openApplyConfirm(true)}>
                 Apply + create missing items
               </Button>
+              <Button loading={savingInvoice} onClick={handleSaveInvoiceLines}>
+                Save matches for later · No price changes
+              </Button>
             </Space>
+              );
+            })()}
           </div>
         ) : null}
       </Modal>
@@ -5157,148 +5378,25 @@ const FoodCostingPage = () => {
       <Modal
         title={
           applyConfirmCreateMissing
-            ? 'Confirm apply & create items'
-            : 'Confirm apply costs'
+            ? applyConfirmRows.filter((row) => row.willCreate).length === 1
+              ? 'Confirm new ingredient'
+              : 'Confirm new ingredients'
+            : 'Confirm price updates'
         }
         open={applyConfirmOpen}
         onCancel={() => setApplyConfirmOpen(false)}
-        width={960}
+        width={560}
         destroyOnClose
-        footer={[
-          <Button key="cancel" onClick={() => setApplyConfirmOpen(false)}>
-            Cancel
-          </Button>,
-          <Button
-            key="apply"
-            type="primary"
-            loading={applyingInvoice}
-            className="!bg-[#FF8132] hover:!bg-[#EB5B00] border-none"
-            onClick={confirmApplyFromModal}
-          >
-            Confirm & apply
-          </Button>,
-        ]}
+        footer={null}
+        styles={{ body: { paddingTop: 12 } }}
       >
-        <Alert
-          type="info"
-          showIcon
-          className="mb-3"
-          message="Verify package size, total quantity, invoice price, and calculated unit cost before applying. Lines without a purchase qty/unit will be skipped."
-        />
-        <Table
-          size="small"
-          pagination={false}
-          rowKey="key"
-          dataSource={applyConfirmRows}
-          scroll={{ x: 900 }}
-          columns={[
-            {
-              title: 'Ingredient',
-              width: 200,
-              render: (_, row) => {
-                if (row.willCreate) {
-                  return (
-                    <div className="space-y-2">
-                      <div>
-                        <Tag color="orange">New</Tag> {row.line.raw_name || '—'}
-                      </div>
-                      {row.similar?.length ? (
-                        <div className="space-y-1">
-                          <div className="text-xs text-gray-500">
-                            Possible existing ingredient
-                          </div>
-                          <Select
-                            className="w-full"
-                            placeholder="Select existing…"
-                            allowClear
-                            disabled={row.createNew}
-                            value={row.createNew ? undefined : row.selectedSimilarId}
-                            options={row.similar.map((ing) => ({
-                              value: ing.id,
-                              label: ing.name,
-                            }))}
-                            onChange={(val) => {
-                              setApplyConfirmRows((prev) =>
-                                prev.map((r) =>
-                                  r.key === row.key
-                                    ? {
-                                        ...r,
-                                        selectedSimilarId: val || null,
-                                        createNew: !val,
-                                      }
-                                    : r
-                                )
-                              );
-                            }}
-                          />
-                          <Checkbox
-                            checked={row.createNew}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
-                              setApplyConfirmRows((prev) =>
-                                prev.map((r) =>
-                                  r.key === row.key
-                                    ? {
-                                        ...r,
-                                        createNew: checked,
-                                        selectedSimilarId: checked
-                                          ? null
-                                          : r.similar?.[0]?.id || null,
-                                      }
-                                    : r
-                                )
-                              );
-                            }}
-                          >
-                            Create new instead
-                          </Checkbox>
-                        </div>
-                      ) : (
-                        <div className="text-xs text-gray-500">Will create new</div>
-                      )}
-                    </div>
-                  );
-                }
-                return row.matched?.name || row.line.raw_name || '—';
-              },
-            },
-            {
-              title: 'Package size',
-              width: 120,
-              render: (_, row) => row.line.pack_size_label || '—',
-            },
-            {
-              title: 'Total qty',
-              width: 110,
-              render: (_, row) =>
-                row.basis?.qty > 0
-                  ? `${row.basis.qty} ${row.basis.unit}`
-                  : 'Missing',
-            },
-            {
-              title: 'Invoice price',
-              width: 110,
-              render: (_, row) => formatMoney(row.line.total_cost),
-            },
-            {
-              title: 'Unit cost',
-              width: 120,
-              render: (_, row) =>
-                row.derived
-                  ? formatUnitCost(row.derived.unitCost, row.derived.unitLabel)
-                  : '—',
-            },
-            {
-              title: 'Status',
-              width: 120,
-              render: (_, row) => {
-                if (row.incomplete) return <Tag color="red">Needs qty/unit</Tag>;
-                if (row.willCreate && row.createNew) return <Tag color="orange">Create</Tag>;
-                if (row.willCreate) return <Tag color="blue">Use existing</Tag>;
-                return <Tag color="green">Update cost</Tag>;
-              },
-            },
-          ]}
+        <InvoiceApplyConfirm
+          createMissing={applyConfirmCreateMissing}
+          rows={applyConfirmRows}
+          applying={applyingInvoice}
+          onPatch={patchApplyConfirmRow}
+          onBack={() => setApplyConfirmOpen(false)}
+          onConfirm={confirmApplyFromModal}
         />
       </Modal>
 
