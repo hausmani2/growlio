@@ -24,6 +24,8 @@ import {
 } from '../../../utils/salesEnteredGate';
 import { sanitizeDecimalInput } from '../../../utils/formatUtils';
 import { isSalesReview, reportedSalesAmount } from '../../../utils/salesBasis';
+import PerformanceSectionHeader, { EditActualButton } from './PerformanceSectionHeader';
+import { formatMoney, parseAmount } from '../../../utils/closeDayUtils';
 
 const { Title, Text } = Typography;
 
@@ -1060,59 +1062,86 @@ const CogsTable = ({ selectedDate, weekDays = [], dashboardData = null, refreshD
     );
   };
 
+  const cogsDaily = weeklyData[0]?.dailyData || [];
+  const cogsEmpty = dataNotFound || areAllValuesZero(weeklyData);
+  const cogsEntered = cogsDaily.filter((day) => parseAmount(day.actual) > 0).length;
+  const cogsBudgetTotal = cogsDaily.reduce((sum, day) => sum + parseAmount(day.budget), 0);
+  const cogsActualTotal = cogsDaily.reduce((sum, day) => sum + parseAmount(day.actual), 0);
+  const cogsSalesBudget = parseAmount(weeklyData[0]?.weeklyTotals?.salesBudget)
+    || parseAmount(weeklyTotals?.salesBudget)
+    || parseAmount(dashboardData?.['Sales Performance']?.sales_budget);
+  const cogsNetSales = parseAmount(weeklyTotals.weeklyNetSales);
+  const cogsLeft = cogsBudgetTotal - cogsActualTotal;
+  const cogsUsedPct = cogsBudgetTotal > 0 ? (cogsActualTotal / cogsBudgetTotal) * 100 : 0;
+  const cogsActualRate = cogsNetSales > 0 ? (cogsActualTotal / cogsNetSales) * 100 : parseAmount(weeklyTotals.totalCogsPercentage);
+  const cogsTargetPct = cogsSalesBudget > 0 ? (cogsBudgetTotal / cogsSalesBudget) * 100 : parseAmount(getCogsGoal());
+  const cogsWeekLabel = (() => {
+    const start = weekDays.length > 0 ? weekDays[0].date : selectedDate;
+    if (!start) return '';
+    const end = dayjs(start).add(6, 'day');
+    return `Week ${dayjs(start).week()} (${dayjs(start).format('MMM DD')} - ${end.format('MMM DD')})`;
+  })();
+  const cogsTotalsItems = dataNotFound ? [] : [
+    { label: 'Weekly sales budget', value: formatMoney(cogsSalesBudget) },
+    { label: 'COGS budget', value: formatMoney(cogsBudgetTotal) },
+    { label: 'COGS actual', value: formatMoney(cogsActualTotal), negative: cogsActualTotal > cogsBudgetTotal },
+    { label: 'COGS percentage target', value: `${cogsTargetPct.toFixed(1)}%`, hint: 'Of budgeted sales' },
+    { label: 'Weekly net sales', value: formatMoney(cogsNetSales) },
+    { label: 'Current COGS percentage', value: `${cogsActualRate.toFixed(1)}%`, hint: 'Of actual net sales', negative: getCogsGoal() && cogsActualRate > getCogsGoal() },
+    { label: 'Weekly remaining COGS', value: formatMoney(cogsLeft), negative: cogsLeft < 0 },
+    { label: 'COGS budget used', value: `${cogsUsedPct.toFixed(1)}%`, negative: cogsUsedPct > 100 },
+  ];
+
   return (
     <div className="w-full">
-      <div className="pb-3 border-b border-gray-200">
-        <h3 className="text-xl font-bold text-orange-600">
-          COGS Performance
-          {(() => {
-            const start = weekDays.length > 0 ? weekDays[0].date : selectedDate;
-            if (!start) return null;
-            const end = dayjs(start).add(6, 'day');
-            const wk = dayjs(start).week();
-            return (
-              <span className="ml-2 text-orange-600 text-sm font-semibold">
-                Week {wk} ({dayjs(start).format('MMM DD')} - {end.format('MMM DD')})
-              </span>
-            );
-          })()}
-        </h3>
-      </div>
-      
       {storeError && (
         <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded">
           <Text type="danger">{storeError}</Text>
         </div>
       )}
-      
-      <Row gutter={[16, 16]}>
-        
 
-        {/* Weekly Data Section */}
-        <Col xs={24} sm={24} md={24} lg={18} xl={18}>
-          <Card 
-            title={`Actual Weekly COGS Performance: ${getCogsGoal() ? ` ${getCogsGoal()}%` : ''} `}
-            data-guidance="actual-weekly-cogs-performance"
-            extra={
-              <Space>
-                <Button 
-                  type="default" 
-                  icon={dataNotFound || areAllValuesZero(weeklyData) ? <PlusOutlined /> : <EditOutlined />} 
-                  onClick={dataNotFound || areAllValuesZero(weeklyData) ? showAddWeeklyModal : () => showEditWeeklyModal(weeklyData[0])}
-                  disabled={!selectedDate || isCheckingPreviousWeek}
-                  loading={isCheckingPreviousWeek}
-                  style={{
-                    backgroundColor: "#85d7a2",
-                    borderColor: "#80ed99",
-                    color: "white !important",
-                    fontWeight: '500'
-                  }}
-                >
-                  {dataNotFound || areAllValuesZero(weeklyData) ? "Add Actual Weekly COGS" : "Edit Actual Weekly COGS"}
-                </Button>
-              </Space>
-            }
-          >
+      <PerformanceSectionHeader
+        title="COGS Performance"
+        subtitle="Keep your food and supply spending within your weekly budget"
+        weekLabel={cogsWeekLabel}
+        daysEntered={cogsEntered}
+        extraBadge={cogsActualTotal > 0 ? (
+          <span className="text-xs font-semibold bg-slate-100 text-slate-600 rounded-md px-2.5 py-1.5">{formatMoney(cogsActualTotal)} entered</span>
+        ) : null}
+        editButton={(
+          <EditActualButton
+            empty={cogsEmpty}
+            emptyLabel="Add Actual Weekly COGS"
+            label="Edit Actual Weekly COGS"
+            onClick={cogsEmpty ? showAddWeeklyModal : () => showEditWeeklyModal(weeklyData[0])}
+            disabled={!selectedDate || isCheckingPreviousWeek}
+            loading={isCheckingPreviousWeek}
+            guidance="add-actual-weekly-cogs"
+          />
+        )}
+        cards={[
+          { label: 'Weekly COGS budget', value: formatMoney(cogsBudgetTotal), hint: `${cogsTargetPct.toFixed(1)}% of budgeted sales` },
+          { label: 'Actual COGS spent', value: formatMoney(cogsActualTotal), hint: `${cogsActualRate.toFixed(1)}% of actual net sales` },
+          {
+            label: 'COGS left to spend',
+            value: formatMoney(Math.max(0, cogsLeft)),
+            hint: cogsLeft < 0 ? `${formatMoney(Math.abs(cogsLeft))} over weekly COGS budget` : 'Under your weekly COGS budget',
+            tone: cogsLeft < 0 ? 'alert' : 'good',
+          },
+        ]}
+        progress={{
+          label: `${cogsUsedPct.toFixed(1)}% of COGS budget used`,
+          percent: cogsUsedPct,
+          over: cogsUsedPct > 100,
+          rightLabel: `Actual COGS rate: ${cogsActualRate.toFixed(1)}%`,
+        }}
+        totalsTitle="Actual Weekly COGS Totals"
+        totals={cogsTotalsItems}
+        totalsEmpty={dataNotFound}
+        emptyTotalsMessage="No COGS data available for this period."
+        defaultActualOpen
+      >
+        <div data-guidance="actual-weekly-cogs-performance">
             {dataNotFound || areAllValuesZero(weeklyData) ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -1291,186 +1320,8 @@ const CogsTable = ({ selectedDate, weekDays = [], dashboardData = null, refreshD
                 </Space>
               )
             )}
-          </Card>
-        </Col>
-                 {/* Weekly Totals Section */}
-         <Col xs={24} sm={24} md={24} lg={6} xl={6}>
-           <Card title="Actual Weekly COGS Totals" className="h-fit" data-guidance="actual-weekly-cogs-totals">
-             {dataNotFound ? (
-               <Empty
-                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                 description="No COGS data available for this period."
-                 className="py-4"
-               />
-             ) : (
-               <Space direction="vertical" style={{ width: '100%' }} size="middle">
-                                                                       <div>
-                     <Text strong>Weekly Sales Budget:</Text>
-                     <Input
-                       value={`$${formatNumber(weeklyData[0]?.weeklyTotals?.salesBudget) || formatNumber(weeklyTotals?.salesBudget) || formatNumber(dashboardData?.["Sales Performance"]?.sales_budget) || 0}`}
-                       className="mt-1"
-                       disabled
-                       style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                     />
-                   </div>
-                                                                       <div>
-                     <Text strong>COGS Budget:</Text>
-                     <Input
-                       value={`$${weeklyData.length > 0 ? weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.budget) || 0), 0).toFixed(2) : '0.00'}`}
-                       className="mt-1"
-                       disabled
-                       style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                     />
-                   </div>
-                   
-                   <div>
-                     <Text strong>COGS Actual:</Text>
-                     <Input
-                       value={`$${weeklyData.length > 0 ? weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.actual) || 0), 0).toFixed(2) : '0.00'}`}
-                       className="mt-1"
-                       disabled
-                       style={{ 
-                         backgroundColor: (() => {
-                           if (weeklyData.length === 0) return '#fff7ed';
-                           const totalBudget = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.budget) || 0), 0);
-                           const totalActual = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.actual) || 0), 0);
-                           return totalActual > totalBudget ? '#ffebee' : '#fff7ed';
-                         })(),
-                         color: (() => {
-                           if (weeklyData.length === 0) return '#1890ff';
-                           const totalBudget = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.budget) || 0), 0);
-                           const totalActual = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.actual) || 0), 0);
-                           return totalActual > totalBudget ? '#d32f2f' : '#1890ff';
-                         })()
-                       }}
-                     />
-                   </div>
-                   
-                   <div>
-                     <Text strong>COGS Percentage:</Text>
-                     <Input
-                       value={`${(() => {
-                        const totalCogsBudget =
-                          weeklyData[0]?.dailyData?.reduce((sum, day) => sum + (parseFloat(day.budget) || 0), 0) ||
-                          0;
-                        const salesBudget =
-                          formatNumber(weeklyData[0]?.weeklyTotals?.salesBudget) ||
-                          formatNumber(weeklyTotals?.salesBudget) ||
-                          formatNumber(dashboardData?.["Sales Performance"]?.sales_budget) ||
-                          0;
-                        return salesBudget > 0 ? ((totalCogsBudget / salesBudget) * 100).toFixed(1) : '0.0';
-                       })()}%`}
-                       className="mt-1"
-                       disabled
-                       style={{ 
-                         backgroundColor: (() => {
-                          const totalCogsBudget =
-                            weeklyData[0]?.dailyData?.reduce((sum, day) => sum + (parseFloat(day.budget) || 0), 0) ||
-                            0;
-                          const salesBudget =
-                            formatNumber(weeklyData[0]?.weeklyTotals?.salesBudget) ||
-                            formatNumber(weeklyTotals?.salesBudget) ||
-                            formatNumber(dashboardData?.["Sales Performance"]?.sales_budget) ||
-                            0;
-                          const cogsPercentage = salesBudget > 0 ? (totalCogsBudget / salesBudget) * 100 : 0;
-                          const cogsGoal = getCogsGoal();
-                          return cogsGoal && cogsPercentage > cogsGoal ? '#ffebee' : '#fff7ed';
-                         })(),
-                         color: (() => {
-                          const totalCogsBudget =
-                            weeklyData[0]?.dailyData?.reduce((sum, day) => sum + (parseFloat(day.budget) || 0), 0) ||
-                            0;
-                          const salesBudget =
-                            formatNumber(weeklyData[0]?.weeklyTotals?.salesBudget) ||
-                            formatNumber(weeklyTotals?.salesBudget) ||
-                            formatNumber(dashboardData?.["Sales Performance"]?.sales_budget) ||
-                            0;
-                          const cogsPercentage = salesBudget > 0 ? (totalCogsBudget / salesBudget) * 100 : 0;
-                          const cogsGoal = getCogsGoal();
-                          return cogsGoal && cogsPercentage > cogsGoal ? '#d32f2f' : '#1890ff';
-                         })()
-                       }}
-                     />
-                   </div>
-                   
-                   <div>
-                     <Text strong>Weekly Net Sales:</Text>
-                     <Input
-                       value={`$${formatNumber(weeklyTotals.weeklyNetSales || 0).toFixed(2)}`}
-                       className="mt-1"
-                       disabled
-                       style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                     />
-                   </div>
-                   
-                   <div>
-                     <Text strong>Current COGS Percentage:</Text>
-                     <Input
-                       value={`${formatNumber(weeklyTotals.totalCogsPercentage || 0).toFixed(1)}%`}
-                       className="mt-1"
-                       disabled
-                       style={{ 
-                         backgroundColor: (() => {
-                           const totalCogsPercentage = formatNumber(weeklyTotals.totalCogsPercentage || 0);
-                           const cogsGoal = getCogsGoal();
-                           if (cogsGoal && totalCogsPercentage > cogsGoal) return '#ffebee';
-                           return '#fff7ed';
-                         })(),
-                         color: (() => {
-                           const totalCogsPercentage = formatNumber(weeklyTotals.totalCogsPercentage || 0);
-                           const cogsGoal = getCogsGoal();
-                           if (cogsGoal && totalCogsPercentage > cogsGoal) return '#d32f2f';
-                           return '#1890ff';
-                         })()
-                       }}
-                     />
-                   </div>
-                   
-                   <div>
-                     <Text strong>Weekly Remaining COGS:</Text>
-                     <Input
-                       value={`$${(() => {
-                         if (weeklyData.length === 0) return '0.00';
-                         const totalBudget = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.budget) || 0), 0);
-                         const totalActual = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.actual) || 0), 0);
-                         return (totalBudget - totalActual).toFixed(2);
-                       })()}`}
-                       className="mt-1"
-                       disabled
-                       style={{ 
-                         backgroundColor: (() => {
-                           if (weeklyData.length === 0) return '#e8f5e8';
-                           const totalBudget = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.budget) || 0), 0);
-                           const totalActual = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.actual) || 0), 0);
-                           const remaining = totalBudget - totalActual;
-                           return remaining < 0 ? '#ffebee' : '#e8f5e8';
-                         })(),
-                         color: (() => {
-                           if (weeklyData.length === 0) return '#2e7d32';
-                           const totalBudget = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.budget) || 0), 0);
-                           const totalActual = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.actual) || 0), 0);
-                           const remaining = totalBudget - totalActual;
-                           return remaining < 0 ? '#d32f2f' : '#2e7d32';
-                         })()
-                       }}
-                     />
-                     {(() => {
-                       if (weeklyData.length === 0) return null;
-                       const totalBudget = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.budget) || 0), 0);
-                       const totalActual = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.actual) || 0), 0);
-                       if (totalBudget - totalActual >= 0) return null;
-                       return (
-                         <Text type="danger" className="text-xs mt-1 block">
-                           Over budget for the week
-                         </Text>
-                       );
-                     })()}
-                   </div>
-               </Space>
-             )}
-           </Card>
-         </Col>
-      </Row>
+        </div>
+      </PerformanceSectionHeader>
 
       <WeeklyModal />
     </div>

@@ -23,6 +23,8 @@ import {
   hasOpenDaysMissingSales,
 } from '../../../utils/salesEnteredGate';
 import { sanitizeDecimalInput } from '../../../utils/formatUtils';
+import PerformanceSectionHeader, { EditActualButton } from './PerformanceSectionHeader';
+import { formatHours, formatMoney, parseAmount } from '../../../utils/closeDayUtils';
 import { reportedSalesAmount } from '../../../utils/salesBasis';
 
 const { Title, Text } = Typography;
@@ -1341,65 +1343,94 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
     );
   };
 
-
+  const laborDaily = weeklyData[0]?.dailyData || [];
+  const laborEmpty = dataNotFound || areAllValuesZero(weeklyData);
+  const laborEntered = laborDaily.filter((day) => (
+    parseAmount(day.laborHoursActual) > 0 || parseAmount(day.actualLaborDollars) > 0
+  )).length;
+  const laborHoursBudget = laborDaily.reduce((sum, day) => sum + parseAmount(day.laborHoursBudget), 0);
+  const laborHoursActual = laborDaily.reduce((sum, day) => sum + parseAmount(day.laborHoursActual), 0);
+  const laborDollarsBudget = laborDaily.reduce((sum, day) => sum + parseAmount(day.budgetedLaborDollars), 0);
+  const laborDollarsActual = laborDaily.reduce((sum, day) => sum + parseAmount(day.actualLaborDollars), 0);
+  const laborLeft = laborDollarsBudget - laborDollarsActual;
+  const laborUsedPct = laborDollarsBudget > 0 ? (laborDollarsActual / laborDollarsBudget) * 100 : 0;
+  const laborRate = laborHoursActual > 0 ? laborDollarsActual / laborHoursActual : 0;
+  const laborSalesDays = laborDaily.filter((day) => day.restaurantOpen !== false);
+  const laborPctSales = laborSalesDays.length
+    ? laborSalesDays.reduce((sum, day) => {
+        const netSales = getNetSalesForDate(day.date);
+        const actualLabor = parseAmount(day.actualLaborDollars);
+        return sum + (netSales > 0 ? (actualLabor / netSales) * 100 : 0);
+      }, 0) / laborSalesDays.length
+    : 0;
+  const laborWeekLabel = (() => {
+    const start = weekDays.length > 0 ? weekDays[0].date : selectedDate;
+    if (!start) return '';
+    const end = dayjs(start).add(6, 'day');
+    return `Week ${dayjs(start).week()} (${dayjs(start).format('MMM DD')} - ${end.format('MMM DD')})`;
+  })();
+  const laborTotalsItems = dataNotFound ? [] : [
+    { label: 'Labor hours · Budget', value: formatHours(laborHoursBudget) },
+    ...(getLaborRecordMethod() !== 'cost-only' ? [{ label: 'Labor hours · Actual', value: formatHours(laborHoursActual), negative: laborHoursActual > laborHoursBudget }] : []),
+    { label: 'Budgeted labor', value: formatMoney(laborDollarsBudget) },
+    ...(getLaborRecordMethod() !== 'hours-only' ? [{ label: 'Actual labor', value: formatMoney(laborDollarsActual), negative: laborDollarsActual > laborDollarsBudget }] : []),
+    { label: 'Actual hourly rate', value: `${formatMoney(laborRate)}/hr`, hint: 'Calculated from actual dollars ÷ hours' },
+    { label: 'Average daily labor % of sales', value: `${laborPctSales.toFixed(1)}%` },
+    { label: 'Remaining labor $ based on actual labor rate', value: formatMoney(Math.max(0, laborLeft)) },
+    { label: 'Over weekly budget', value: formatMoney(Math.max(0, -laborLeft)), negative: laborLeft < 0, hint: 'Actual less budget' },
+  ];
 
   return (
     <div className="w-full">
-      <div className="pb-3 border-b border-gray-200">
-        <h3 className="text-xl font-bold text-orange-600">
-          Labor Performance
-          {(() => {
-            const start = weekDays.length > 0 ? weekDays[0].date : selectedDate;
-            if (!start) return null;
-            const end = dayjs(start).add(6, 'day');
-            const wk = dayjs(start).week();
-            return (
-              <span className="ml-2 text-orange-600 text-sm font-semibold">
-                Week {wk} ({dayjs(start).format('MMM DD')} - {end.format('MMM DD')})
-              </span>
-            );
-          })()}
-        </h3>
-      </div>
-      
       {storeError && (
         <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded">
           <Text type="danger">{storeError}</Text>
         </div>
       )}
-      
-      <Row gutter={[16, 16]}>
-       
 
-        {/* Weekly Data Section */}
-        <Col xs={24} sm={24} md={24} lg={18} xl={18}>
-          <Card 
-            title={
-              isLoadingAvgRate 
-                ? `Labor @ Loading.../Hour` 
-                : `Labor @ $${getAverageHourlyRate().toFixed(2)}/Hour`
-            }
-            data-guidance="actual-weekly-labor-performance"
-            extra={
-              <Space>
-                <Button 
-                  type="default" 
-                  icon={dataNotFound || areAllValuesZero(weeklyData) ? <PlusOutlined /> : <EditOutlined />} 
-                  onClick={dataNotFound || areAllValuesZero(weeklyData) ? showAddWeeklyModal : () => showEditWeeklyModal(weeklyData[0])}
-                  disabled={!selectedDate || isCheckingPreviousWeek}
-                  loading={isCheckingPreviousWeek}
-                  style={{
-                    backgroundColor: "#85d7a2",
-                    borderColor: "#85d7a2",
-                    color: "white !important",
-                    fontWeight: '500'
-                  }}
-                >
-                  {dataNotFound || areAllValuesZero(weeklyData) ? "Add Actual Weekly Labor" : "Edit Actual Weekly Labor"}
-                </Button>
-              </Space>
-            }
-          >
+      <PerformanceSectionHeader
+        title="Labor Performance"
+        subtitle={`See what you have spent against your weekly labor plan${isLoadingAvgRate ? '' : ` · Labor @ ${formatMoney(getAverageHourlyRate())}/hour`}`}
+        weekLabel={laborWeekLabel}
+        daysEntered={laborEntered}
+        editButton={(
+          <EditActualButton
+            empty={laborEmpty}
+            emptyLabel="Add Actual Weekly Labor"
+            label="Edit Actual Weekly Labor"
+            onClick={laborEmpty ? showAddWeeklyModal : () => showEditWeeklyModal(weeklyData[0])}
+            disabled={!selectedDate || isCheckingPreviousWeek}
+            loading={isCheckingPreviousWeek}
+            guidance="add-actual-weekly-labor"
+          />
+        )}
+        cards={[
+          { label: 'Weekly labor budget', value: formatMoney(laborDollarsBudget), hint: formatHours(laborHoursBudget) },
+          {
+            label: 'Actual labor spent',
+            value: formatMoney(laborDollarsActual),
+            hint: `${formatHours(laborHoursActual)} · ${formatMoney(laborRate)}/hr`,
+          },
+          {
+            label: 'Labor left to spend',
+            value: formatMoney(Math.max(0, laborLeft)),
+            hint: laborLeft < 0 ? `${formatMoney(Math.abs(laborLeft))} over weekly budget` : 'Under your weekly labor budget',
+            tone: laborLeft < 0 ? 'alert' : 'good',
+          },
+        ]}
+        progress={{
+          label: `${laborUsedPct.toFixed(0)}% of labor budget used`,
+          percent: laborUsedPct,
+          over: laborUsedPct > 100,
+          rightLabel: `Actual labor: ${laborPctSales.toFixed(1)}% of net sales`,
+        }}
+        totalsTitle="Actual Weekly Labor Totals"
+        totals={laborTotalsItems}
+        totalsEmpty={dataNotFound}
+        emptyTotalsMessage="No labor data available for this period."
+        defaultActualOpen
+      >
+        <div data-guidance="actual-weekly-labor-performance">
             {dataNotFound || areAllValuesZero(weeklyData) ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -1705,175 +1736,8 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
                 </Space>
               )
             )}
-          </Card>
-        </Col>
-         {/* Weekly Totals Section */}
-         <Col xs={24} sm={24} md={24} lg={6} xl={6}>
-          <Card title=" Actual Weekly Labor Totals" className="h-fit" data-guidance="actual-weekly-labor-totals">
-            {dataNotFound ? (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="No labor data available for this period."
-                className="py-4"
-              />
-            ) : (
-              <Space direction="vertical" style={{ width: '100%' }} size="middle">
-                <div>
-                  <Text strong className="text-sm sm:text-base">Labor Hours - Budget:</Text>
-                  <Input
-                    value={`${weeklyData.length > 0 ? weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.laborHoursBudget) || 0), 0).toFixed(1) : '0.0'} hrs`}
-                    className="mt-1"
-                    disabled
-                    style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                  />
-                </div>
-
-                <div>
-                  <Text strong className="text-sm sm:text-base">Budget Labor $:</Text>
-                  <Input
-                    value={`$${weeklyData.length > 0 ? weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.budgetedLaborDollars) || 0), 0).toFixed(2) : '0.00'}`}
-                    className="mt-1"
-                    disabled
-                    style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                  />
-                </div>
-                
-                {/* Conditionally show Labor Hours - Actual based on labor_record_method */}
-                {getLaborRecordMethod() !== 'cost-only' && (
-                  <div>
-                    <Text strong className="text-sm sm:text-base">Labor Hours - Actual:</Text>
-                    <Input
-                      value={`${weeklyData.length > 0 ? weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.laborHoursActual) || 0), 0).toFixed(1) : '0.0'} hrs`}
-                      className="mt-1"
-                      disabled
-                      style={{ 
-                        backgroundColor: (() => {
-                          if (weeklyData.length === 0) return '#fff7ed';
-                          const totalBudget = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.laborHoursBudget) || 0), 0);
-                          const totalActual = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.laborHoursActual) || 0), 0);
-                          return totalActual > totalBudget ? '#ffebee' : '#fff7ed';
-                        })(),
-                        color: (() => {
-                          if (weeklyData.length === 0) return '#1890ff';
-                          const totalBudget = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.laborHoursBudget) || 0), 0);
-                          const totalActual = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.laborHoursActual) || 0), 0);
-                          return totalActual > totalBudget ? '#d32f2f' : '#1890ff';
-                        })()
-                      }}
-                    />
-                  </div>
-                )}
-                
-                {/* Conditionally show Actual Labor $ based on labor_record_method */}
-                {getLaborRecordMethod() !== 'hours-only' && (
-                  <div>
-                    <Text strong className="text-sm sm:text-base">Actual Labor $:</Text>
-                    <Input
-                      value={`$${weeklyData.length > 0 ? weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.actualLaborDollars) || 0), 0).toFixed(2) : '0.00'}`}
-                      className="mt-1"
-                      disabled
-                      style={{ 
-                        backgroundColor: (() => {
-                          if (weeklyData.length === 0) return '#fff7ed';
-                          const totalBudget = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.budgetedLaborDollars) || 0), 0);
-                          const totalActual = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.actualLaborDollars) || 0), 0);
-                          return totalActual > totalBudget ? '#ffebee' : '#fff7ed';
-                        })(),
-                        color: (() => {
-                          if (weeklyData.length === 0) return '#1890ff';
-                          const totalBudget = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.budgetedLaborDollars) || 0), 0);
-                          const totalActual = weeklyData[0].dailyData.reduce((sum, day) => sum + (parseFloat(day.actualLaborDollars) || 0), 0);
-                          return totalActual > totalBudget ? '#d32f2f' : '#1890ff';
-                        })()
-                      }}
-                    />
-                  </div>
-                )}
-                
-                <div>
-                  <Text strong className="text-sm sm:text-base">Week to Date Avg. Actual Hourly Rate:</Text>
-                  <Input
-                    value={`${(() => {
-                      if (weeklyData.length === 0) return '$0.00/hr';
-                      const totalLabor = weeklyData[0].dailyData.reduce((sum, day) => {
-                        return day.restaurantOpen !== false ? sum + (parseFloat(day.actualLaborDollars) || 0) : sum;
-                      }, 0);
-                      const totalHours = weeklyData[0].dailyData.reduce((sum, day) => {
-                        return day.restaurantOpen !== false ? sum + (parseFloat(day.laborHoursActual) || 0) : sum;
-                      }, 0);
-                      return totalHours > 0 ? `$${Math.round(totalLabor / totalHours)}/hr` : '$0/hr';
-                    })()}`}
-                    className="mt-1"
-                    disabled
-                    style={{ backgroundColor: '#e8f5e8', color: '#2e7d32' }}
-                  />
-                </div>
-                
-                <div>
-                  <Text strong className="text-sm sm:text-base">Average Daily Labor % of Sales:</Text>
-                  <Input
-                    value={`${(() => {
-                      if (weeklyData.length === 0) return '0.0';
-                      const validDays = weeklyData[0].dailyData.filter(day => day.restaurantOpen !== false);
-                      if (validDays.length === 0) return '0.0';
-                      
-                      const totalDailyPercentage = validDays.reduce((sum, day) => {
-                        const actualLabor = parseFloat(day.actualLaborDollars) || 0;
-                        const netSales = getNetSalesForDate(day.date);
-                        const dailyPercentage = netSales > 0 ? ((actualLabor / netSales) * 100) : 0;
-                        return sum + dailyPercentage;
-                      }, 0);
-                      
-                      return (totalDailyPercentage / validDays.length).toFixed(1);
-                    })()}%`}
-                    className="mt-1"
-                    disabled
-                    style={{ backgroundColor: '#e8f5e8', color: '#2e7d32' }}
-                  />
-                </div>
-                
-                <div>
-                  <Text strong className="text-sm sm:text-base">Remaining Labor $ based on Actual Labor Rate:</Text>
-                  <Input
-                    value={`${(() => {
-                      if (weeklyData.length === 0) return '$0.00';
-
-                      const totalBudgetLabor = weeklyData[0].dailyData.reduce((sum, day) => {
-                        return day.restaurantOpen !== false ? sum + (parseFloat(day.budgetedLaborDollars) || 0) : sum;
-                      }, 0);
-
-                      const totalActualLabor = weeklyData[0].dailyData.reduce((sum, day) => {
-                        return day.restaurantOpen !== false ? sum + (parseFloat(day.actualLaborDollars) || 0) : sum;
-                      }, 0);
-
-                      const remaining = totalBudgetLabor - totalActualLabor;
-                      return `$${remaining.toFixed(2)}`;
-                    })()}`}
-                    className="mt-1"
-                    disabled
-                    style={{ backgroundColor: '#fff3e0', color: '#f57c00' }}
-                  />
-                  {(() => {
-                    if (weeklyData.length === 0) return null;
-                    const totalBudgetLabor = weeklyData[0].dailyData.reduce((sum, day) => {
-                      return day.restaurantOpen !== false ? sum + (parseFloat(day.budgetedLaborDollars) || 0) : sum;
-                    }, 0);
-                    const totalActualLabor = weeklyData[0].dailyData.reduce((sum, day) => {
-                      return day.restaurantOpen !== false ? sum + (parseFloat(day.actualLaborDollars) || 0) : sum;
-                    }, 0);
-                    if (totalBudgetLabor - totalActualLabor >= 0) return null;
-                    return (
-                      <Text type="danger" className="text-xs mt-1 block">
-                        Over budget for the week
-                      </Text>
-                    );
-                  })()}
-                </div>
-              </Space>
-            )}
-          </Card>
-        </Col>
-      </Row>
+        </div>
+      </PerformanceSectionHeader>
 
       <WeeklyModal />
     </div>

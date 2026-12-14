@@ -24,6 +24,8 @@ import useMissingLaborRatesCheck from '../../../hooks/useMissingLaborRatesCheck'
 import { CLOSE_OUT_NO_BUDGET_MESSAGE } from '../../../utils/closeOutEmptyMessages';
 import { maybeWarnPreviousWeekIncomplete, NAVIGATE_TO_CLOSE_OUT_WEEK_EVENT } from '../../../utils/reportCardReminders';
 import { setDayjsWeekStart } from '../../../utils/weekStart';
+import CloseDayOverview from './CloseDayOverview';
+import { OPEN_SALES_MODAL_EVENT } from '../../../utils/salesEnteredGate';
 
 const { Title } = Typography;
 const { Option } = Select;
@@ -97,6 +99,7 @@ const Dashboard = () => {
   const isProcessingWeek = useRef(false);
   const hasInitializedDashboardRef = useRef(false);
   const [isAutoAverageLoading, setIsAutoAverageLoading] = useState(false);
+  const [closeDayPane, setCloseDayPane] = useState('overview');
 
   // Note: Redirection logic is handled by ProtectedRoutes.jsx
   // No need to duplicate the redirect check here
@@ -623,6 +626,16 @@ const Dashboard = () => {
     };
   }, []);
 
+  useEffect(() => {
+    const openSales = () => setCloseDayPane('sales');
+    window.addEventListener(OPEN_SALES_MODAL_EVENT, openSales);
+    return () => window.removeEventListener(OPEN_SALES_MODAL_EVENT, openSales);
+  }, []);
+
+  useEffect(() => {
+    setCloseDayPane('overview');
+  }, [selectedWeek, selectedLocationId]);
+
   // Generate week days based on selected week
   const getWeekDays = () => {
     if (!selectedWeek || !availableWeeks.length) {
@@ -946,7 +959,7 @@ const Dashboard = () => {
               </button>
             </div>
             <p className="text-gray-600 text-lg">
-              Manage your restaurant's weekly financial data including sales, costs, and labor information
+              Manage your restaurant's weekly sales, COGS, and labor in one place.
             </p>
           </div>
           {/* Right Side - Week Picker */}
@@ -1051,26 +1064,73 @@ const Dashboard = () => {
                   </div>
                 </div>
 
-                {/* Data Tables - Pass dashboard data to all components */}
-                <SalesTable
-                  selectedDate={getDateSelection().weekStartDate}
-                  weekDays={getWeekDays()}
-                  dashboardData={dashboardData}
-                  refreshDashboardData={refreshDashboardData}
-                  dashboardLoading={dashboardLoading}
-                />
-                <CogsTable
-                  selectedDate={getDateSelection().weekStartDate}
-                  weekDays={getWeekDays()}
-                  dashboardData={dashboardData}
-                  refreshDashboardData={refreshDashboardData}
-                />
-                <LabourTable
-                  selectedDate={getDateSelection().weekStartDate}
-                  weekDays={getWeekDays()}
-                  dashboardData={dashboardData}
-                  refreshDashboardData={refreshDashboardData}
-                />
+                <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
+                  {[
+                    { id: 'overview', label: 'Overview' },
+                    { id: 'sales', label: 'Sales' },
+                    { id: 'cogs', label: 'COGS' },
+                    { id: 'labor', label: 'Labor' },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setCloseDayPane(tab.id)}
+                      className={`rounded-lg px-4 py-2 text-sm font-bold border ${
+                        closeDayPane === tab.id
+                          ? 'border-orange-300 bg-orange-50 text-orange-600'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                {closeDayPane !== 'overview' ? (
+                  <button
+                    type="button"
+                    onClick={() => setCloseDayPane('overview')}
+                    className="text-orange-600 font-bold text-sm text-left"
+                  >
+                    ← Weekly overview
+                  </button>
+                ) : null}
+
+                <div hidden={closeDayPane !== 'overview'}>
+                  <CloseDayOverview
+                    dashboardData={dashboardData}
+                    weekDays={getWeekDays()}
+                    selectedDate={getDateSelection().weekStartDate}
+                    refreshDashboardData={refreshDashboardData}
+                    onOpenSection={setCloseDayPane}
+                    isSquareConnected={isSquareConnected}
+                  />
+                </div>
+                <div hidden={closeDayPane !== 'sales'}>
+                  <SalesTable
+                    selectedDate={getDateSelection().weekStartDate}
+                    weekDays={getWeekDays()}
+                    dashboardData={dashboardData}
+                    refreshDashboardData={refreshDashboardData}
+                    dashboardLoading={dashboardLoading}
+                  />
+                </div>
+                <div hidden={closeDayPane !== 'cogs'}>
+                  <CogsTable
+                    selectedDate={getDateSelection().weekStartDate}
+                    weekDays={getWeekDays()}
+                    dashboardData={dashboardData}
+                    refreshDashboardData={refreshDashboardData}
+                  />
+                </div>
+                <div hidden={closeDayPane !== 'labor'}>
+                  <LabourTable
+                    selectedDate={getDateSelection().weekStartDate}
+                    weekDays={getWeekDays()}
+                    dashboardData={dashboardData}
+                    refreshDashboardData={refreshDashboardData}
+                  />
+                </div>
                 {/* <ProfitCogsTable 
                   selectedDate={getDateSelection().weekStartDate} 
                   weekDays={getWeekDays()} 

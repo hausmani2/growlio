@@ -34,6 +34,8 @@ import {
 import { getNextIncompleteSetupRoute } from '../../../utils/onboardingUtils';
 import { roundToCents, sanitizeDecimalInput } from '../../../utils/formatUtils';
 import { daySalesBreakdownParts, salesBasisNote } from '../../../utils/salesBasis';
+import PerformanceSectionHeader, { EditActualButton } from './PerformanceSectionHeader';
+import { formatMoney, parseAmount } from '../../../utils/closeDayUtils';
 const { Title, Text } = Typography;
 
 function moneyLabel(value) {
@@ -1075,6 +1077,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         discounts: entry['Sales Performance']?.discounts,
         refunds: entry['Sales Performance']?.refunds,
         serviceCharges: entry['Sales Performance']?.service_charges,
+        day_closed: Boolean(entry['Sales Performance']?.day_closed),
         restaurant_open: (() => {
           const value = entry['Sales Performance']?.restaurant_open;
           // Handle both boolean and integer values
@@ -1127,6 +1130,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
           actualVsBudgetSales: 0,
           dailyTickets: 0,
           averageDailyTicket: 0,
+          day_closed: Boolean(existingEntry?.day_closed),
           restaurant_open: (() => {
             // If we have existing data, use it and convert if needed
             if (existingEntry?.restaurant_open !== undefined) {
@@ -2821,6 +2825,52 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
     );
   };
 
+  const salesDaily = weeklyData[0]?.dailyData || [];
+  const salesEntered = salesDaily.filter((day) => {
+    if (day.day_closed) return true;
+    return (
+      parseAmount(day.netSalesActual) > 0 ||
+      parseAmount(day.dailyTickets) > 0 ||
+      parseAmount(day.actualSalesInStore) > 0 ||
+      parseAmount(day.actualSalesAppOnline) > 0 ||
+      parseAmount(day.actualSalesOnline) > 0
+    );
+  }).length;
+  const salesReviewed = salesDaily.filter((day) => day.day_closed).length;
+  const salesBudgetTotal = parseAmount(weeklyTotals.budgetedSales);
+  const salesActualTotal = parseAmount(weeklyTotals.netSalesActual);
+  const salesShort = salesBudgetTotal - salesActualTotal;
+  const salesEmpty = dataNotFound || areAllValuesZero(weeklyData);
+  const salesWeekLabel = (() => {
+    const start = weekDays.length > 0 ? weekDays[0].date : selectedDate;
+    if (!start) return '';
+    const end = dayjs(start).add(6, 'day');
+    return `Week ${dayjs(start).week()} (${dayjs(start).format('MMM DD')} - ${end.format('MMM DD')})`;
+  })();
+  const salesTotalsItems = dataNotFound ? [] : [
+    { label: 'Sales budget', value: formatMoney(salesBudgetTotal) },
+    ...(salesChannelsConfig.in_store ? [{ label: 'Actual sales · In store', value: formatMoney(weeklyTotals.actualSalesInStore) }] : []),
+    ...(salesChannelsConfig.from_app ? [{ label: 'Actual sales · App', value: formatMoney(weeklyTotals.actualSalesAppOnline) }] : []),
+    ...(salesChannelsConfig.online ? [{ label: 'Actual sales · Online', value: formatMoney(weeklyTotals.actualSalesOnline) }] : []),
+    ...providerList.map((provider) => ({
+      label: `Actual sales · ${provider.provider_name}`,
+      value: formatMoney(weeklyTotals[`actualSales${provider.provider_name.replace(/\s+/g, '')}`]),
+    })),
+    {
+      label: 'Net sales · Actual',
+      value: formatMoney(salesActualTotal),
+      hint: salesBreakdownNote(salesDaily) || 'Excludes taxes, tips and service charges',
+    },
+    {
+      label: 'Actual vs budget',
+      value: wtdActualVsBudgetVariance.display,
+      negative: wtdActualVsBudgetVariance.color === '#d32f2f',
+      hint: 'Week to date',
+    },
+    { label: 'Daily tickets', value: String(Math.round(parseAmount(weeklyTotals.dailyTickets))) },
+    { label: 'Average daily ticket', value: formatMoney(weeklyTotals.averageDailyTicket) },
+  ];
+
   return (
     <div className="w-full" style={{ position: 'relative' }}>
       {/* Loading overlay when auto average is processing or dashboard data is loading */}
@@ -2848,66 +2898,53 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         </div>
       )}
       
-      <div className="pb-3 border-b border-gray-200">
-        <h3 className="text-xl font-bold text-orange-600">
-          Sales Performance
-          {(() => {
-            const start = weekDays.length > 0 ? weekDays[0].date : selectedDate;
-            if (!start) return null;
-            const end = dayjs(start).add(6, 'day');
-            const wk = dayjs(start).week();
-            return (
-              <span className="ml-2 text-orange-600 text-sm font-semibold">
-                Week {wk} ({dayjs(start).format('MMM DD')} - {end.format('MMM DD')})
-              </span>
-            );
-          })()}
-        </h3>
-        {restaurantGoals && restaurantGoals.restaurant_days && (
-          <div className="mt-2 text-sm text-gray-600">
-            <span className="font-medium">Open Days:</span> {restaurantGoals.restaurant_days.join(', ')}
-            <span className="ml-2 text-xs text-gray-500">
-              (Days not listed are automatically closed)
-            </span>
-          </div>
-        )}
-      </div>
-
       {storeError && (
         <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded">
           <Text type="danger">{storeError}</Text>
         </div>
       )}
 
-      <Row gutter={[16, 16]}>
-
-
-        {/* Weekly Data Section */}
-        <Col xs={24} sm={24} md={24} lg={18} xl={18}>
-          <Card
-            title="Actual Weekly Sales"
-            data-guidance="actual-weekly-sales-table"
-            extra={
-              <Space>
-                <Button
-                  type="default"
-                  icon={dataNotFound || areAllValuesZero(weeklyData) ? <PlusOutlined /> : <EditOutlined />}
-                  onClick={dataNotFound || areAllValuesZero(weeklyData) ? showAddWeeklyModal : () => showEditWeeklyModal(weeklyData[0])}
-                  disabled={!selectedDate || isCheckingPreviousWeek}
-                  loading={isCheckingPreviousWeek}
-                  data-guidance="add-actual-weekly-sales"
-                  style={{
-                    backgroundColor: "#85d7a2",
-                    borderColor: "#5bc783",
-                    color: "white !important",
-                    fontWeight: '500'
-                  }}
-                >
-                  {dataNotFound || areAllValuesZero(weeklyData) ? "Add Actual Weekly Sales" : "Edit Actual Weekly Sales"}
-                </Button>
-              </Space>
-            }
-          >
+      <PerformanceSectionHeader
+        title="Sales Performance"
+        subtitle="Net sales exclude taxes, tips and service charges"
+        weekLabel={salesWeekLabel}
+        daysEntered={salesEntered}
+        daysClosed={salesReviewed}
+        extraBadge={restaurantGoals?.restaurant_days ? (
+          <span className="text-xs text-slate-500">Open days: {restaurantGoals.restaurant_days.join(', ')}</span>
+        ) : null}
+        editButton={(
+          <EditActualButton
+            empty={salesEmpty}
+            emptyLabel="Add Actual Weekly Sales"
+            label="Edit Actual Weekly Sales"
+            onClick={salesEmpty ? showAddWeeklyModal : () => showEditWeeklyModal(weeklyData[0])}
+            disabled={!selectedDate || isCheckingPreviousWeek}
+            loading={isCheckingPreviousWeek}
+            guidance="add-actual-weekly-sales"
+          />
+        )}
+        cards={[
+          { label: 'Weekly sales budget', value: formatMoney(salesBudgetTotal), hint: 'Target for this week' },
+          {
+            label: 'Actual net sales',
+            value: formatMoney(salesActualTotal),
+            hint: `${Math.round(parseAmount(weeklyTotals.dailyTickets))} tickets · ${formatMoney(weeklyTotals.averageDailyTicket)} average`,
+          },
+          {
+            label: 'Sales vs budget',
+            value: salesBudgetTotal <= 0 ? '—' : `${formatMoney(Math.abs(salesShort))} ${salesShort > 0.009 ? 'short' : salesShort < -0.009 ? 'above' : 'on budget'}`,
+            hint: salesBudgetTotal > 0 ? `${Math.abs((salesShort / salesBudgetTotal) * 100).toFixed(1)}% ${salesShort > 0.009 ? 'below' : salesShort < -0.009 ? 'above' : 'of'} weekly goal` : 'Set a weekly sales budget',
+            tone: salesShort > 0.009 ? 'emphasis' : salesShort < -0.009 ? 'good' : 'default',
+          },
+        ]}
+        totalsTitle="Actual Weekly Sales Totals"
+        totals={salesTotalsItems}
+        totalsEmpty={dataNotFound}
+        emptyTotalsMessage={CLOSE_OUT_NO_BUDGET_MESSAGE}
+        defaultActualOpen
+      >
+        <div data-guidance="actual-weekly-sales-table">
             {dataNotFound || areAllValuesZero(weeklyData) ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -2948,7 +2985,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                           </div>
                           {week.dailyData && (
                             <span className="text-xs text-gray-500 whitespace-nowrap shrink-0">
-                              {week.dailyData.filter(day => day.restaurant_open === 0).length} of 7 days closed
+                              {week.dailyData.filter(day => day.day_closed).length} of 7 days closed
                             </span>
                           )}
                         </div>
@@ -3306,164 +3343,8 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                 })}
               </Space>
             )}
-          </Card>
-        </Col>
-        {/* Weekly Sales Totals Section */}
-        <Col xs={24} sm={24} md={24} lg={6} xl={6}>
-          <Card title="Actual Weekly Sales Totals" className="h-fit" data-guidance="actual-weekly-sales-totals">
-            {dataNotFound ? (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={CLOSE_OUT_NO_BUDGET_MESSAGE}
-                className="py-4"
-              />
-            ) : (
-              <Space direction="vertical" style={{ width: '100%' }} size="middle">
-                <div>
-                  <Text strong>Sales - Budget:</Text>
-                  <Input
-                    value={`${(weeklyTotals.budgetedSales || 0).toFixed(2)}`}
-                    className="mt-1"
-                    disabled
-                    style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                    prefix="$"
-                  />
-                </div>
-
-                {salesChannelsConfig.in_store && (
-                  <div>
-                    <Text strong>Actual Sales - In Store:</Text>
-                    <Input
-                      value={`${(weeklyTotals.actualSalesInStore || 0).toFixed(2)}`}
-                      className="mt-1"
-                      disabled
-                      style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                      prefix="$"
-                    />
-                  </div>
-                )}
-
-                {salesChannelsConfig.from_app && (
-                  <div>
-                    <Text strong>Actual Sales - App:</Text>
-                    <Input
-                      value={`${(weeklyTotals.actualSalesAppOnline || 0).toFixed(2)}`}
-                      className="mt-1"
-                      disabled
-                      style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                      prefix="$"
-                    />
-                  </div>
-                )}
-
-                {salesChannelsConfig.online && (
-                  <div>
-                    <Text strong>Actual Sales - Online:</Text>
-                    <Input
-                      value={`${(weeklyTotals.actualSalesOnline || 0).toFixed(2)}`}
-                      className="mt-1"
-                      disabled
-                      style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                      prefix="$"
-                    />
-                  </div>
-                )}
-
-                {/* Dynamic Provider Fields — onboarding Third Party providers only */}
-                {providerList.map((provider) => (
-                  <div key={provider.provider_name}>
-                    <Text strong>Actual Sales - {provider.provider_name}:</Text>
-                    <Input
-                      value={`${(weeklyTotals[`actualSales${provider.provider_name.replace(/\s+/g, '')}`] || 0).toFixed(2)}`}
-                      className="mt-1"
-                      disabled
-                      style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                      prefix="$"
-                    />
-                  </div>
-                ))}
-
-                <div>
-                  {(() => {
-                    const weekBreakdown = salesBreakdownNote(weeklyData?.[0]?.dailyData);
-                    return (
-                      <Tooltip
-                        title={
-                          weekBreakdown ? (
-                            <div className="text-xs leading-5">
-                              <div className="font-semibold mb-0.5">Week total excluded from net sales</div>
-                              {weekBreakdown.split(' · ').map((part) => (
-                                <div key={part}>{part}</div>
-                              ))}
-                            </div>
-                          ) : (
-                            'No tax, tips, service, or discounts recorded for this week'
-                          )
-                        }
-                        placement="left"
-                      >
-                        <Text strong style={{ cursor: 'help', borderBottom: '1px dashed #91caff' }}>
-                          Net Sales - Actual:
-                        </Text>
-                      </Tooltip>
-                    );
-                  })()}
-                  <Text type="secondary" style={{ fontSize: '12px', display: 'block', marginBottom: '4px' }}>
-                    (Calculated: In Store + App + Online + Providers) · hover for tax/tips
-                  </Text>
-                  <Input
-                    value={`${(weeklyTotals.netSalesActual || 0).toFixed(2)}`}
-                    className="mt-1"
-                    disabled
-                    style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                    prefix="$"
-                  />
-                </div>
-
-                <div>
-                  <Text strong>Week-to-Date Actual vs Budget Sales (% Over/Under):</Text>
-                  <Input
-                    value={wtdActualVsBudgetVariance.display}
-                    className="mt-1"
-                    disabled
-                    style={{
-                      color: wtdActualVsBudgetVariance.color,
-                      backgroundColor: '#fff7ed',
-                    }}
-                    prefix={wtdActualVsBudgetVariance.isNA ? undefined : '%'}
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    <Text strong># Daily Tickets:</Text>
-                  </div>
-                  <Input
-                    value={ensureWholeNumberTickets(weeklyTotals.dailyTickets)}
-                    className="mt-1"
-                    disabled
-                    style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    <Text strong>Average Daily Ticket ($)</Text>
-
-                  </div>
-                  <Input
-                    value={`${(weeklyTotals.averageDailyTicket || 0).toFixed(2)}`}
-                    className="mt-1"
-                    disabled
-                    style={{ backgroundColor: '#fff7ed', color: '#1890ff' }}
-                    prefix="$"
-                  />
-                </div>
-              </Space>
-            )}
-          </Card>
-        </Col>
-      </Row>
+        </div>
+      </PerformanceSectionHeader>
 
       <WeeklyModal />
 
