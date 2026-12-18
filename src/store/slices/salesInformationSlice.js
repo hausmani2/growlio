@@ -47,6 +47,14 @@ const buildSalesInformationPayload = async (get, rawPayload = {}) => {
         labour: Number(source.labour) || 0,
         expenses: Number(source.expenses) || 0,
     };
+    const month = Number(source.month);
+    const year = Number(source.year);
+    if (Number.isInteger(month) && month >= 1 && month <= 12) {
+        salesData.month = month;
+    }
+    if (Number.isInteger(year) && year >= 2000) {
+        salesData.year = year;
+    }
 
     let restaurantId = null;
     let locationId = state.selectedLocationId || null;
@@ -230,11 +238,28 @@ const createSalesInformationSlice = (set, get) => ({
                     throw postError;
                 }
             }
-            
-            set(() => ({ 
-                salesInformationLoading: false, 
+
+            const saved = response.data?.results;
+            const savedRow = Array.isArray(saved) ? saved[0] : saved;
+            const month = Number(savedRow?.month);
+            const year = Number(savedRow?.year);
+            let activeReportCardRange = get().activeReportCardRange;
+            if (Number.isInteger(month) && Number.isInteger(year) && month >= 1) {
+                const start = new Date(year, month - 1, 1);
+                const end = new Date(year, month, 0);
+                activeReportCardRange = {
+                    start: formatSummaryDateParam(start),
+                    end: formatSummaryDateParam(end),
+                };
+            }
+
+            set(() => ({
+                salesInformationLoading: false,
                 salesInformationError: null,
-                salesInformationData: response.data
+                salesInformationData: response.data,
+                salesInformationSummary: null,
+                salesInformationSummaryError: null,
+                activeReportCardRange,
             }));
             
             return { 
@@ -406,8 +431,13 @@ const createSalesInformationSlice = (set, get) => ({
         try {
             // Get restaurant_id and restaurant data from store
             const currentState = get();
-            const restaurantId = currentState.restaurantId || localStorage.getItem('restaurant_id');
             const restaurantOnboardingData = currentState.restaurantOnboardingData;
+            const onboardingRestaurantId =
+                restaurantOnboardingData?.restaurants?.[0]?.restaurant_id;
+            const restaurantId =
+                onboardingRestaurantId ||
+                currentState.restaurantId ||
+                localStorage.getItem('restaurant_id');
             
             // CRITICAL: Check if restaurant exists
             // This API should only be called when a restaurant exists

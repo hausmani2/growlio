@@ -8,6 +8,7 @@ import {
   extractGoalPercents,
   formatPlanCurrency,
   formatPlanPercent,
+  planHourlyRateFromRows,
 } from '../../../utils/budgetPlanUtils';
 
 /**
@@ -26,6 +27,10 @@ const PlanYourWeekSummary = ({
   );
   const totals = useMemo(() => buildWeekPlanTotals(rows), [rows]);
   const goals = useMemo(() => extractGoalPercents(restaurantGoals), [restaurantGoals]);
+  const planHourlyRate = useMemo(
+    () => planHourlyRateFromRows(rows, goals.hourlyRate),
+    [rows, goals.hourlyRate]
+  );
   const effective = useMemo(
     () => effectivePercentsFromTotals(totals, goals.foodPct, goals.laborPct),
     [totals, goals.foodPct, goals.laborPct]
@@ -71,7 +76,7 @@ const PlanYourWeekSummary = ({
             <span className="mx-1.5 text-gray-300">•</span>
             Labor {formatPlanCurrency(totals.labor)}
             <span className="mx-1.5 text-gray-300">•</span>
-            Fixed expenses {formatPlanCurrency(totals.fixedExpenses)}
+            Operating expenses {formatPlanCurrency(totals.fixedExpenses)}
           </p>
         </SummaryFlowCard>
 
@@ -112,7 +117,7 @@ const PlanYourWeekSummary = ({
               <span className="font-semibold">${allocation.laborPer100} for labor</span>
               {' • '}
               <span className="font-semibold">
-                ${allocation.remainingPer100} for fixed expenses and profit
+                ${allocation.remainingPer100} for operating expenses and profit
               </span>
               {effective.isWeeklyAverage ? (
                 <span className="text-gray-500"> (weekly averages)</span>
@@ -128,11 +133,11 @@ const PlanYourWeekSummary = ({
           <p className="text-xs text-gray-500 m-0 mt-2">
             Food {formatPlanPercent(effective.foodPct)} of sales · Labor{' '}
             {formatPlanPercent(effective.laborPct)} of sales
-            {goals.hourlyRate > 0
-              ? ` · Hourly rate $${goals.hourlyRate.toFixed(goals.hourlyRate % 1 ? 2 : 0)}`
+            {planHourlyRate > 0
+              ? ` · Hourly rate $${planHourlyRate.toFixed(planHourlyRate % 1 ? 2 : 0)}`
               : ''}
             {totals.fixedExpenses > 0
-              ? ` · Fixed expenses ${formatPlanCurrency(totals.fixedExpenses)}/week`
+              ? ` · Operating expenses ${formatPlanCurrency(totals.fixedExpenses)}/week`
               : ''}
           </p>
         </div>

@@ -4,7 +4,6 @@ import lioMascot from '../../../assets/pngs/lio-mascot.png';
 import {
   fetchDeliveryIntelligence,
   implementDeliveryRecommendation,
-  saveDeliveryAssumptions,
   simulateDeliveryOrder,
   trackDeliveryRecommendation,
   uploadDeliveryStatement,
@@ -71,30 +70,52 @@ const gradeTag = (letter, title) => {
   return <Tag color={gradeTone(letter).tag}>{`${letter} · ${title || ''}`.trim()}</Tag>;
 };
 
+const isoDate = (value) => {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, '0');
+  const day = String(value.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const periodRange = (key) => {
+  const today = new Date();
+  if (key === 'this_month') {
+    const start = new Date(today.getFullYear(), today.getMonth(), 1);
+    return { dateFrom: isoDate(start), dateTo: isoDate(today) };
+  }
+  if (key === 'last_month') {
+    const start = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const end = new Date(today.getFullYear(), today.getMonth(), 0);
+    return { dateFrom: isoDate(start), dateTo: isoDate(end) };
+  }
+  const start = new Date(today);
+  start.setDate(start.getDate() - 27);
+  return { dateFrom: isoDate(start), dateTo: isoDate(today) };
+};
+
 const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [selected, setSelected] = useState([]);
   const [detail, setDetail] = useState(null);
   const [tracked, setTracked] = useState(null);
   const [reviewDays, setReviewDays] = useState(14);
   const [setupKey, setSetupKey] = useState(null);
-  const [draft, setDraft] = useState(null);
   const [projection, setProjection] = useState(null);
+  const [periodKey, setPeriodKey] = useState('last_28');
 
-  const load = async (platforms) => {
+  const load = async (platforms, nextPeriodKey = periodKey) => {
     setLoading(true);
     try {
-      const data = await fetchDeliveryIntelligence(platforms);
+      const range = periodRange(nextPeriodKey);
+      const data = await fetchDeliveryIntelligence(platforms, range);
       setReport(data);
       setSelected(
         (data.platforms || []).filter((row) => row.included !== false).map((row) => row.key)
       );
       const first = data.platforms?.[0];
-      if (first && !draft) {
+      if (first && !setupKey) {
         setSetupKey(first.key);
-        setDraft(assumptionDraft(first));
       }
     } catch (error) {
       message.error(error?.response?.data?.error || 'Delivery Intelligence could not be loaded.');
@@ -115,61 +136,9 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
     load(next);
   };
 
-  const saveSetup = async () => {
-    if (!draft) return;
-    setSaving(true);
-    try {
-      await saveDeliveryAssumptions({
-        platforms: [
-          {
-            platform_key: setupKey,
-            is_selected: true,
-            confirm_fees: true,
-            confirm_labor: true,
-            confirm_packaging: true,
-            confirm_mix: true,
-            fee_rule: {
-              percentage_fees: [
-                {
-                  name: 'Commission',
-                  rate: String(Number(draft.commission || 0) / 100),
-                  base: draft.commissionBase || 'selling_price',
-                },
-              ],
-              fixed_fees: [],
-              processing_rate: '0',
-              processing_base: 'selling_price',
-              processing_fixed: '0',
-            },
-            labor_model: 'allocated',
-            labor_allocated: draft.laborAllocated,
-            labor_wage: draft.laborWage,
-            labor_minutes: draft.laborMinutes,
-            packaging_in_cogs: true,
-            extra_packaging: '0',
-            promotion_cost: '0',
-            refund_cost: '0',
-            other_variable: '0',
-            target_margin_pct: draft.target,
-            platform_sales: draft.platformSales,
-            sales_source: 'user_entered',
-            mix_source: draft.mixSource,
-            items: (draft.items || []).filter((item) => item.selling_price != null).map((item) => ({
-              menu_item_id: item.menu_item_id,
-              selling_price: item.selling_price,
-              order_count: item.order_count,
-              confirm_price: true,
-            })),
-          },
-        ],
-      });
-      message.success('Delivery costs saved.');
-      await load(selected);
-    } catch (error) {
-      message.error(error?.response?.data?.error || 'Could not save delivery assumptions.');
-    } finally {
-      setSaving(false);
-    }
+  const changePeriod = (key) => {
+    setPeriodKey(key);
+    load(selected.length ? selected : undefined, key);
   };
 
   if (loading && !report) {
@@ -218,6 +187,8 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
   const summary = report?.summary || {};
   const platform = (report?.platforms || []).find((row) => row.key === setupKey) || report?.platforms?.[0];
   const recommendations = report?.recommendations || [];
+  const dataQuality = report?.data_quality || {};
+  const periodLabel = report?.period?.label || 'Last 28 days';
 
   return (
     <Spin spinning={loading}>
@@ -225,30 +196,77 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
         <Card
           className="shadow-sm border border-gray-100"
           title="Your Delivery Scorecard"
-          extra={<span className="text-sm text-gray-500">Last 28 days</span>}
+          extra={
+            <Select
+              size="small"
+              value={periodKey}
+              onChange={changePeriod}
+              style={{ minWidth: 160 }}
+              options={[
+                { value: 'last_28', label: 'Last 28 days' },
+                { value: 'this_month', label: 'This month' },
+                { value: 'last_month', label: 'Last month' },
+              ]}
+            />
+          }
         >
+          <p className="mb-3 mt-0 text-xs text-gray-500">
+            Showing {periodLabel}
+            {report?.period?.date_from
+              ? ` (${report.period.date_from} → ${report.period.date_to})`
+              : ''}
+            . Match this range to P&amp;L when comparing third-party totals.
+          </p>
           <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
             <div className="flex items-center justify-center rounded-2xl bg-gray-50 px-3 py-4">
               <GradeGauge letter={summary.grade} title={summary.grade_title} />
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <KpiTile label="Total delivery sales" value={money(summary.delivery_sales)} hint={summary.sales_provenance || 'Estimated'} />
               <KpiTile
-                label="Delivery COGS %"
-                value={summary.delivery_cogs_pct == null ? '—' : `${summary.delivery_cogs_pct}%`}
-                hint={`${summary.cogs_provenance || 'Estimated'} · costed sales only`}
+                label="Third-party sales"
+                value={money(summary.delivery_sales)}
+                hint={summary.sales_provenance || 'From Close Out when available'}
+              />
+              <KpiTile
+                label="Fees paid to 3rd party"
+                value={money(summary.platform_fees)}
+                hint={summary.fees_provenance || 'Estimated (commission × sales)'}
                 valueClassName="text-[#FF8132]"
               />
               <KpiTile
-                label="Profit per order"
-                value={money(summary.profit_per_order)}
-                hint={summary.profit_provenance || report?.profit_label}
-                valueClassName={Number(summary.profit_per_order) < 0 ? 'text-red-600' : ''}
+                label="Food cost incl. fees"
+                value={
+                  summary.food_and_fees_total != null
+                    ? money(summary.food_and_fees_total)
+                    : summary.food_and_fees_pct == null
+                      ? '—'
+                      : `${summary.food_and_fees_pct}%`
+                }
+                hint={
+                  summary.food_and_fees_pct != null
+                    ? `${summary.food_and_fees_pct}% of third-party sales · ${summary.cogs_provenance || 'Estimated'}`
+                    : summary.cogs_provenance || 'Estimated'
+                }
               />
               <KpiTile
-                label="Delivery mix of total sales"
-                value={summary.delivery_mix_pct == null ? '—' : `${summary.delivery_mix_pct}%`}
-                hint="Delivery sales as a share of restaurant sales"
+                label="What you're making"
+                value={money(
+                  summary.profit_total != null ? summary.profit_total : summary.profit_per_order
+                )}
+                hint={
+                  summary.profit_total != null
+                    ? summary.profit_provenance || report?.profit_label
+                    : summary.profit_per_order != null
+                      ? 'Estimated profit per order'
+                      : summary.profit_provenance || report?.profit_label
+                }
+                valueClassName={
+                  Number(
+                    summary.profit_total != null ? summary.profit_total : summary.profit_per_order
+                  ) < 0
+                    ? 'text-red-600'
+                    : ''
+                }
               />
             </div>
           </div>
@@ -260,15 +278,6 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
                   {report?.connection_label}. Unchecking a platform leaves it here and takes its numbers out of the scorecard.
                 </p>
               </div>
-              {report?.enter_costs_label ? (
-                <Button
-                  type="primary"
-                  className="!bg-[#FF8132] border-none"
-                  onClick={() => document.getElementById('delivery-costs')?.scrollIntoView({ behavior: 'smooth' })}
-                >
-                  {report.enter_costs_label}
-                </Button>
-              ) : null}
             </div>
             <div className="flex flex-wrap gap-2">
               {(report?.platforms || []).map((row) => {
@@ -296,6 +305,26 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
           {(report?.concentration_warnings || []).map((warning) => (
             <Alert key={warning.platform_key} type="warning" showIcon message="Platform concentration" description={warning.message} />
           ))}
+          {dataQuality?.square_item_mix?.available ? (
+            <Alert
+              type="success"
+              showIcon
+              message="Square third-party item mix connected"
+              description={`Matched ${dataQuality.square_item_mix.lines_matched || 0} of ${
+                dataQuality.square_item_mix.lines_seen || 0
+              } third-party line items across ${
+                dataQuality.square_item_mix.third_party_orders || 0
+              } orders. Food cost uses recipe × those quantities.`}
+            />
+          ) : null}
+          {(dataQuality?.limitations || []).length ? (
+            <Alert
+              type="info"
+              showIcon
+              message="What Square cannot provide yet"
+              description={(dataQuality.limitations || []).slice(0, 2).join(' ')}
+            />
+          ) : null}
           <Alert
             type="info"
             showIcon
@@ -311,7 +340,7 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
               type="warning"
               showIcon
               message="Partial coverage"
-              description="Profit uses only delivery sales with a complete recipe and a platform price. Missing costs are not spread across the rest."
+              description="Food cost uses recipes that are complete. Sales still include all Close Out third-party totals."
             />
           ) : null}
           {!summary.loss_claim_allowed ? (
@@ -373,13 +402,27 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
                   {(row.assumption_history || []).length ? ` · ${row.assumption_history.length} dated version${row.assumption_history.length === 1 ? '' : 's'}` : ''}
                   {row.trend?.direction && row.trend.direction !== 'none' ? ` · ${row.trend.label}` : ''}
                 </p>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <MiniStat label="Sales" value={money(row.delivery_sales)} />
-                  <MiniStat label="COGS" value={row.delivery_cogs_pct == null ? '—' : `${row.delivery_cogs_pct}%`} />
+                  <MiniStat label="Fees" value={money(row.platform_fees)} />
+                  <MiniStat
+                    label="Food+fees"
+                    value={
+                      row.food_and_fees_total != null
+                        ? money(row.food_and_fees_total)
+                        : row.food_and_fees_pct == null
+                          ? '—'
+                          : `${row.food_and_fees_pct}%`
+                    }
+                  />
                   <MiniStat
                     label="Profit"
-                    value={money(row.profit_per_order)}
-                    valueClassName={Number(row.profit_per_order) < 0 ? 'text-red-600' : ''}
+                    value={money(row.profit_total != null ? row.profit_total : row.profit_per_order)}
+                    valueClassName={
+                      Number(row.profit_total != null ? row.profit_total : row.profit_per_order) < 0
+                        ? 'text-red-600'
+                        : ''
+                    }
                   />
                 </div>
               </div>
@@ -397,7 +440,7 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
             <div className="flex items-center gap-4 rounded-2xl bg-gray-50 px-4 py-3">
               <img src={lioMascot} alt="LIO" className="h-14 w-auto object-contain" />
               <p className="m-0 text-sm text-gray-600">
-                Recommendations appear after you confirm fees, labor, a target margin, and at least one platform price.
+                Recommendations appear when menu recipes are costed and platform commissions are set in Third-Party Delivery setup.
               </p>
             </div>
           ) : (
@@ -432,28 +475,6 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
           )}
         </Card>
 
-        <Card id="delivery-costs" className="shadow-sm border border-gray-100" title="Enter delivery costs">
-          <div className="mb-4 flex flex-wrap gap-2">
-            {(report?.platforms || []).map((row) => (
-              <button
-                key={row.key}
-                type="button"
-                className={`rounded-full px-4 py-1.5 text-sm font-medium ${
-                  setupKey === row.key ? 'bg-[#FF8132] text-white' : 'bg-gray-100 text-gray-700'
-                }`}
-                onClick={() => {
-                  setSetupKey(row.key);
-                  setDraft(assumptionDraft(row));
-                  setProjection(null);
-                }}
-              >
-                {row.name}
-              </button>
-            ))}
-          </div>
-          {draft ? <AssumptionForm draft={draft} setDraft={setDraft} onSave={saveSetup} saving={saving} /> : null}
-        </Card>
-
         <Collapse
           className="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm"
           items={[
@@ -480,10 +501,33 @@ const DeliveryIntelligence = ({ onSetupMenu, onSetupDelivery }) => {
             {
               key: 'simulator',
               label: 'Delivery profit simulator (advanced)',
-              children: platform ? (
-                <Simulator platform={platform} projection={projection} setProjection={setProjection} />
-              ) : (
-                <p className="m-0 text-sm text-gray-500">Select a platform above to simulate a price change.</p>
+              children: (
+                <div className="space-y-3">
+                  {(report?.platforms || []).length > 1 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {(report?.platforms || []).map((row) => (
+                        <button
+                          key={row.key}
+                          type="button"
+                          className={`rounded-full px-4 py-1.5 text-sm font-medium ${
+                            setupKey === row.key ? 'bg-[#FF8132] text-white' : 'bg-gray-100 text-gray-700'
+                          }`}
+                          onClick={() => {
+                            setSetupKey(row.key);
+                            setProjection(null);
+                          }}
+                        >
+                          {row.name}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  {platform ? (
+                    <Simulator platform={platform} projection={projection} setProjection={setProjection} />
+                  ) : (
+                    <p className="m-0 text-sm text-gray-500">Select a platform above to simulate a price change.</p>
+                  )}
+                </div>
               ),
             },
           ]}
@@ -783,157 +827,6 @@ const Simulator = ({ platform, projection, setProjection }) => {
           </div>
         )}
       </div>
-    </div>
-  );
-};
-
-const assumptionDraft = (platform) => {
-  const fee = platform?.assumptions?.fee_rule?.percentage_fees?.[0];
-  const assumptions = platform?.assumptions || {};
-  const setupPct =
-    assumptions.setup_commission_pct != null && assumptions.setup_commission_pct !== ''
-      ? Number(assumptions.setup_commission_pct)
-      : null;
-  const commission =
-    fee?.rate != null && fee.rate !== ''
-      ? Number(fee.rate) * 100
-      : setupPct;
-  return {
-    commission: Number.isFinite(commission) ? Number(commission.toFixed(1)) : null,
-    commissionBase: fee?.base || 'selling_price',
-    feesFromSetup: Boolean(assumptions.fees_from_setup),
-    setupCommissionPct: setupPct,
-    laborModel: assumptions.labor_model || 'allocated',
-    laborMinutes: assumptions.labor_minutes,
-    laborWage: assumptions.labor_wage,
-    laborAllocated: assumptions.labor_allocated,
-    laborFromSetup: Boolean(assumptions.labor_from_setup),
-    packagingInCogs: true,
-    target: assumptions.target_margin_pct,
-    platformSales: assumptions.platform_sales,
-    mixSource: !assumptions.mix_source || assumptions.mix_source === 'none' || assumptions.mix_source === 'verified'
-      ? 'user_entered'
-      : assumptions.mix_source,
-    items: (platform?.items || []).map((item) => ({
-      menu_item_id: item.menu_item_id,
-      name: item.name,
-      selling_price: item.delivery_price,
-      order_count: item.order_count != null && item.order_count !== '' ? Number(item.order_count) : null,
-    })),
-  };
-};
-
-const AssumptionForm = ({ draft, setDraft, onSave, saving }) => {
-  const set = (key, value) => setDraft({ ...draft, [key]: value });
-  const commissionLabel =
-    draft.setupCommissionPct != null
-      ? `${Number(draft.setupCommissionPct).toFixed(1)}%`
-      : draft.commission != null
-        ? `${Number(draft.commission).toFixed(1)}%`
-        : '—';
-  return (
-    <div className="space-y-4">
-      <Alert
-        type="info"
-        showIcon
-        message="Commission and labor come from setup"
-        description={
-          draft.feesFromSetup || draft.laborFromSetup
-            ? `Platform commission ${commissionLabel}${
-                draft.laborFromSetup ? ' · labor uses your average wage from Labor Information' : ''
-              }. Change those in restaurant setup if needed.`
-            : 'Add platforms and commissions in Third-Party Delivery setup, and wage in Labor Information.'
-        }
-      />
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Target margin %">
-          <InputNumber
-            className="w-full"
-            min={0}
-            max={100}
-            precision={1}
-            value={draft.target}
-            onChange={(value) => set('target', value)}
-          />
-        </Field>
-        <Field label="Platform sales (optional)">
-          <InputNumber
-            className="w-full"
-            min={0}
-            prefix="$"
-            precision={2}
-            value={draft.platformSales}
-            onChange={(value) => set('platformSales', value)}
-          />
-        </Field>
-        <Field label="Labor $ / order">
-          <InputNumber
-            className="w-full"
-            min={0}
-            prefix="$"
-            precision={2}
-            value={draft.laborAllocated}
-            onChange={(value) => set('laborAllocated', value)}
-          />
-        </Field>
-        <Field label="Item mix">
-          <Select
-            className="w-full"
-            value={draft.mixSource}
-            options={[
-              { value: 'user_entered', label: 'Use prices & orders below' },
-              { value: 'pos_proxy', label: 'Estimate from overall menu mix' },
-            ]}
-            onChange={(value) => set('mixSource', value)}
-          />
-        </Field>
-      </div>
-      <div>
-        <p className="mb-1 text-sm font-semibold text-gray-900">Delivery prices</p>
-        <p className="mb-2 text-xs text-gray-500">
-          Enter each item’s delivery menu price. Order counts are optional until POS sync is available.
-        </p>
-        <div className="max-h-80 overflow-auto rounded-xl border border-gray-100">
-          <div className="sticky top-0 grid grid-cols-[minmax(0,1fr)_150px_130px] gap-2 bg-gray-50 px-3 py-2 text-xs font-medium uppercase tracking-wide text-gray-500">
-            <span>Item</span>
-            <span>Delivery price</span>
-            <span>Orders</span>
-          </div>
-          {(draft.items || []).map((item, index) => (
-            <div key={item.menu_item_id} className="grid grid-cols-[minmax(0,1fr)_150px_130px] items-center gap-2 border-t border-gray-100 px-3 py-2">
-              <span className="truncate text-sm text-gray-800">{item.name}</span>
-              <InputNumber
-                className="w-full"
-                min={0}
-                prefix="$"
-                precision={2}
-                placeholder="Price"
-                value={item.selling_price}
-                onChange={(value) => {
-                  const items = [...draft.items];
-                  items[index] = { ...item, selling_price: value };
-                  set('items', items);
-                }}
-              />
-              <InputNumber
-                className="w-full"
-                min={0}
-                precision={0}
-                placeholder="Orders"
-                value={item.order_count}
-                onChange={(value) => {
-                  const items = [...draft.items];
-                  items[index] = { ...item, order_count: value };
-                  set('items', items);
-                }}
-              />
-            </div>
-          ))}
-        </div>
-      </div>
-      <Button type="primary" loading={saving} className="!bg-[#FF8132] border-none" onClick={onSave}>
-        Save delivery costs
-      </Button>
     </div>
   );
 };

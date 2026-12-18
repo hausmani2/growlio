@@ -9,7 +9,10 @@ import TermsOfService from '../../legal/TermsOfService';
 import PrivacyPolicy from '../../legal/PrivacyPolicy';
 import DataProcessingAgreement from '../../legal/DataProcessingAgreement';
 import { trackOpenAiRegistrationCompleted } from '../../../utils/openaiAdsPixel';
-import { getFranchiseInviteReturn } from '../../../utils/franchiseContext';
+import {
+  getFranchiseInviteReturn,
+  getStoredFranchiseInviteToken,
+} from '../../../utils/franchiseContext';
 
 const Register = () => {
   const [email, setEmail] = useState('');
@@ -101,6 +104,38 @@ const Register = () => {
         }
       } else {
         isRegisterInProgressRef.current = false;
+        const inviteToken = getStoredFranchiseInviteToken();
+        if (result?.needsPasswordSetup && inviteToken) {
+          message.info(
+            result.error ||
+              'This email was invited. Set up your account from the invitation.'
+          );
+          navigate(`/franchise/invite/${inviteToken}`, { replace: true });
+          return;
+        }
+        if (result?.needsPasswordSetup) {
+          message.info(
+            result.error ||
+              'This email already has a pending invite. Check your inbox for the setup link.'
+          );
+          navigate(
+            `/verify-email?email=${encodeURIComponent(email.trim().toLowerCase())}`,
+            { replace: true }
+          );
+          return;
+        }
+        if (result?.accountExists) {
+          message.info(
+            result.error || 'An account with this email already exists. Please log in.'
+          );
+          const storedReturn = getFranchiseInviteReturn();
+          navigate(
+            storedReturn
+              ? `/login?next=${encodeURIComponent(storedReturn)}`
+              : '/login',
+            { replace: true }
+          );
+        }
       }
     } catch (err) {
       console.error('Registration error:', err);

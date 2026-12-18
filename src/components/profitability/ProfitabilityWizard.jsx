@@ -127,12 +127,17 @@ const ProfitabilityWizard = () => {
         return;
       }
 
+      const lastMonth = new Date();
+      lastMonth.setDate(1);
+      lastMonth.setMonth(lastMonth.getMonth() - 1);
       const payload = {
         data: {
           sales: Number(values.lastMonthSales) || 0,
           cogs: Number(values.lastMonthCOGS) || 0,
           labour: Number(values.lastMonthLabor) || 0,
           expenses: Number(values.monthlyRent) || 0,
+          month: lastMonth.getMonth() + 1,
+          year: lastMonth.getFullYear(),
         },
       };
 

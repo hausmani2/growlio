@@ -13,6 +13,7 @@ import {
   formatPlanCurrency,
   formatPlanHours,
   formatPlanPercent,
+  planHourlyRateFromRows,
 } from '../../../utils/budgetPlanUtils';
 
 const WEEK_TOTAL_KEY = 'week-total';
@@ -41,6 +42,10 @@ const DailySpendingPlanTable = ({
   );
   const totals = useMemo(() => buildWeekPlanTotals(rows), [rows]);
   const goals = useMemo(() => extractGoalPercents(restaurantGoals), [restaurantGoals]);
+  const planHourlyRate = useMemo(
+    () => planHourlyRateFromRows(rows, goals.hourlyRate),
+    [rows, goals.hourlyRate]
+  );
   const effective = useMemo(
     () => effectivePercentsFromTotals(totals, goals.foodPct, goals.laborPct),
     [totals, goals.foodPct, goals.laborPct]
@@ -86,7 +91,7 @@ const DailySpendingPlanTable = ({
       'Food Allowance',
       'Labor Allowance',
       'Team Hours',
-      'Fixed Expenses',
+      'Operating Expenses',
       'Estimated Profit',
     ];
     const body = rows.map((row) =>
@@ -198,12 +203,12 @@ const DailySpendingPlanTable = ({
             </span>
             <span className={chipClass}>
               Hourly rate:{' '}
-              {goals.hourlyRate > 0
-                ? `$${goals.hourlyRate.toFixed(goals.hourlyRate % 1 ? 2 : 0)}`
+              {planHourlyRate > 0
+                ? `$${planHourlyRate.toFixed(planHourlyRate % 1 ? 2 : 0)}`
                 : '—'}
             </span>
             <span className={chipClass}>
-              Fixed expenses: {formatPlanCurrency(totals.fixedExpenses)}/week
+              Operating expenses: {formatPlanCurrency(totals.fixedExpenses)}/week
             </span>
           </div>
         </div>
@@ -235,7 +240,7 @@ const DailySpendingPlanTable = ({
               <th className="px-3 py-3 font-semibold text-right">Expected Sales</th>
               <th className="px-3 py-3 font-semibold text-right">Food Allowance</th>
               <th className="px-3 py-3 font-semibold text-right">Labor Allowance</th>
-              <th className="px-3 py-3 font-semibold text-right">Fixed Expenses</th>
+              <th className="px-3 py-3 font-semibold text-right">Operating Expenses</th>
               <th className="px-3 py-3 font-semibold text-right">Estimated Profit</th>
             </tr>
           </thead>
@@ -399,7 +404,7 @@ const DailySpendingPlanTable = ({
                   <span>
                     Labor {formatPlanCurrency(row.labor)} ({formatPlanHours(row.hours)} hrs)
                   </span>
-                  <span>Fixed {formatPlanCurrency(row.fixedExpenses)}</span>
+                  <span>Operating {formatPlanCurrency(row.fixedExpenses)}</span>
                 </div>
               ) : null}
             </button>

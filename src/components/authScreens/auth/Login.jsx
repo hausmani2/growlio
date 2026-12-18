@@ -9,7 +9,10 @@ import { LoadingOutlined } from '@ant-design/icons';
 import growlioLogo from "../../../assets/svgs/growlio-logo.png"
 import Smile from "../../../assets/lio.png"
 import { getRoleLandingRoute } from '../../../utils/rolePermissions';
-import { getFranchiseInviteReturn } from '../../../utils/franchiseContext';
+import {
+  getFranchiseInviteReturn,
+  getStoredFranchiseInviteToken,
+} from '../../../utils/franchiseContext';
 
 const Login = () => {
   const [form, setForm] = useState({ 
@@ -124,6 +127,14 @@ const Login = () => {
       const result = await login(form);
 
       if (result?.needsPasswordSetup) {
+        const inviteToken = getStoredFranchiseInviteToken();
+        if (inviteToken) {
+          message.info(
+            'Finish setting up your account to join the location network.'
+          );
+          navigate(`/franchise/invite/${inviteToken}`, { replace: true });
+          return;
+        }
         message.info(
           result.error ||
             'Please finish setting your password from the email we sent you.'

@@ -159,7 +159,7 @@ export const extractGoalPercents = (restaurantGoals) => {
 
 /**
  * Every $100 allocation from effective food/labor % of sales.
- * Remaining is for fixed expenses and profit — not profit alone.
+ * Remaining is for operating expenses and profit — not profit alone.
  */
 export const buildHundredDollarAllocation = (foodPct, laborPct) => {
   const food = Number.isFinite(foodPct) ? foodPct : 0;
@@ -236,6 +236,24 @@ export const buildWeekPlanTotals = (rows) => {
     },
     { sales: 0, food: 0, labor: 0, hours: 0, fixedExpenses: 0, profit: 0 }
   );
+};
+
+/** Plan chip rate: prefer this week's carried Close Day rate, not Setup alone. */
+export const planHourlyRateFromRows = (rows, fallbackRate = 0) => {
+  const open = (rows || []).filter(
+    (row) => row?.restaurantOpen !== false && Number(row?.hourlyRate) > 0
+  );
+  if (!open.length) return parseBudgetNumber(fallbackRate);
+  let laborSum = 0;
+  let hoursSum = 0;
+  open.forEach((row) => {
+    if (Number(row.labor) > 0 && Number(row.hours) > 0) {
+      laborSum += Number(row.labor);
+      hoursSum += Number(row.hours);
+    }
+  });
+  if (hoursSum > 0) return laborSum / hoursSum;
+  return open.reduce((sum, row) => sum + Number(row.hourlyRate), 0) / open.length;
 };
 
 export const effectivePercentsFromTotals = (totals, fallbackFoodPct, fallbackLaborPct) => {

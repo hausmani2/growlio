@@ -17,6 +17,7 @@ const FranchiseInviteAccept = () => {
   const user = useStore((s) => s.user);
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
+  const [startingSetup, setStartingSetup] = useState(false);
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState(null);
   const [joined, setJoined] = useState(false);
@@ -82,6 +83,55 @@ const FranchiseInviteAccept = () => {
     }
   }, [token, joining, joined, joinError]);
 
+  const goAuth = useCallback(
+    (path) => {
+      const returnTo = `/franchise/invite/${token}`;
+      setFranchiseInviteReturn(returnTo);
+      navigate(`${path}?next=${encodeURIComponent(returnTo)}`);
+    },
+    [token, navigate]
+  );
+
+  const handleSetupAccount = useCallback(async () => {
+    if (!token || startingSetup) return;
+    setStartingSetup(true);
+    setFranchiseInviteReturn(`/franchise/invite/${token}`);
+    try {
+      const response = await apiPost(`/restaurant_v2/franchise/invite/${token}/setup/`, {});
+      const setupUrl = response?.data?.setup_url;
+      if (!setupUrl) {
+        throw new Error('Setup link was not returned.');
+      }
+      // Prefer relative navigation when the URL is on this origin.
+      try {
+        const parsed = new URL(setupUrl, window.location.origin);
+        if (parsed.origin === window.location.origin) {
+          navigate(`${parsed.pathname}${parsed.search}`, { replace: true });
+          return;
+        }
+      } catch (_) {
+        /* fall through */
+      }
+      window.location.assign(setupUrl);
+    } catch (err) {
+      const data = err?.response?.data;
+      const actionKind = data?.action_kind;
+      const msg =
+        data?.error ||
+        data?.detail ||
+        err?.message ||
+        'Could not start account setup.';
+      if (actionKind === 'login') {
+        message.info(msg);
+        goAuth('/login');
+        return;
+      }
+      message.error(typeof msg === 'string' ? msg : 'Could not start account setup.');
+    } finally {
+      setStartingSetup(false);
+    }
+  }, [token, startingSetup, navigate, goAuth]);
+
   // Creating an account alone does not join — accept must be called.
   // When the invitee returns authenticated, join automatically (once).
   useEffect(() => {
@@ -118,12 +168,6 @@ const FranchiseInviteAccept = () => {
     handleJoin,
   ]);
 
-  const goAuth = (path) => {
-    const returnTo = `/franchise/invite/${token}`;
-    setFranchiseInviteReturn(returnTo);
-    navigate(`${path}?next=${encodeURIComponent(returnTo)}`);
-  };
-
   if (loading || (isAuthenticated && preview?.can_accept && !joined && joining)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#FFFBF6]">
@@ -136,6 +180,9 @@ const FranchiseInviteAccept = () => {
       </div>
     );
   }
+
+  const needsSetup =
+    preview?.needs_password_setup || preview?.action_kind === 'set_password';
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#FFFBF6] px-4 py-10">
@@ -176,17 +223,30 @@ const FranchiseInviteAccept = () => {
                 className="mb-4"
               />
             ) : !isAuthenticated ? (
-              preview.needs_password_setup ? (
+              needsSetup ? (
                 <div className="space-y-3">
                   <Alert
                     type="info"
                     showIcon
-                    message="Open the Set password & join button in your invitation email to activate your account and join."
+                    message="You don't have a Growlio password yet. Set up your account to join this network."
                   />
+                  <Button
+                    type="primary"
+                    className="bg-orange-500"
+                    loading={startingSetup}
+                    onClick={handleSetupAccount}
+                  >
+                    Set up your account
+                  </Button>
                   <Button onClick={() => goAuth('/login')}>Already set a password? Log in</Button>
                 </div>
               ) : (
-                <div className="flex flex-col sm:flex-row gap-3">
+                <div className="space-y-3">
+                  <Alert
+                    type="info"
+                    showIcon
+                    message="You already have a Growlio account. Log in with this email to join."
+                  />
                   <Button type="primary" className="bg-orange-500" onClick={() => goAuth('/login')}>
                     Log in to join
                   </Button>

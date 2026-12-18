@@ -470,10 +470,12 @@ export const fetchSimulatorSnapshots = async () => {
   return res.data;
 };
 
-export const fetchDeliveryIntelligence = async (platforms) => {
+export const fetchDeliveryIntelligence = async (platforms, { dateFrom, dateTo } = {}) => {
   const { query } = withIds();
   const params = new URLSearchParams(query);
   if (Array.isArray(platforms)) params.set('platforms', platforms.join(','));
+  if (dateFrom) params.set('date_from', dateFrom);
+  if (dateTo) params.set('date_to', dateTo);
   const res = await apiGet(`/food_costing/delivery-intelligence/?${params.toString()}`);
   return res.data;
 };

@@ -47,6 +47,26 @@ export const clearFranchiseInviteReturn = () => {
   }
 };
 
+/** Extract invite token from `/franchise/invite/:token` (or null). */
+export const getFranchiseInviteTokenFromPath = (path) => {
+  if (!path || typeof path !== 'string') return null;
+  const match = path.match(/^\/franchise\/invite\/([^/?#]+)/);
+  return match?.[1] || null;
+};
+
+export const getStoredFranchiseInviteToken = () => {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const nextParam = params.get('next');
+    if (nextParam && nextParam.startsWith('/franchise/invite/')) {
+      return getFranchiseInviteTokenFromPath(nextParam);
+    }
+  } catch (_) {
+    /* ignore */
+  }
+  return getFranchiseInviteTokenFromPath(getFranchiseInviteReturn());
+};
+
 export const getFranchiseHomeRestaurantId = () => {
   try {
     return localStorage.getItem('franchise_home_restaurant_id');

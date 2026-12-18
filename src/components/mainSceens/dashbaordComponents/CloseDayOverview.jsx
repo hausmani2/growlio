@@ -33,6 +33,105 @@ const emptyForm = {
   providers: {},
 };
 
+const varianceBadge = (delta, { higherIsBetter = true } = {}) => {
+  const abs = Math.abs(delta);
+  if (abs < 0.01) {
+    return {
+      text: higherIsBetter ? 'On projection' : 'On budget',
+      className: 'text-emerald-700 bg-emerald-50',
+    };
+  }
+  if (higherIsBetter) {
+    return delta > 0
+      ? { text: `${formatMoney(delta)} under projection`, className: 'text-red-700 bg-red-50' }
+      : { text: `${formatMoney(abs)} over projection`, className: 'text-emerald-700 bg-emerald-50' };
+  }
+  return delta < 0
+    ? { text: `${formatMoney(abs)} over budget`, className: 'text-red-700 bg-red-50' }
+    : { text: `${formatMoney(delta)} left to spend`, className: 'text-emerald-700 bg-emerald-50' };
+};
+
+const GlanceCard = ({
+  label,
+  value,
+  hint,
+  badge,
+  actionLabel,
+  onClick,
+  interactive = true,
+}) => {
+  const className = [
+    'text-left bg-slate-50 border border-slate-200 rounded-xl p-5 min-h-[190px] flex flex-col gap-2',
+    interactive ? 'hover:border-orange-400 cursor-pointer' : '',
+  ].join(' ');
+
+  const content = (
+    <>
+      <span className="text-orange-600 font-extrabold">{label}</span>
+      <strong className="text-[31px] leading-none text-slate-800">{value}</strong>
+      {hint ? <small className="text-slate-500">{hint}</small> : null}
+      {badge ? (
+        <span className={`text-sm font-bold rounded-md px-2 py-1 w-fit ${badge.className}`}>
+          {badge.text}
+        </span>
+      ) : null}
+      {actionLabel ? (
+        <span className="mt-auto text-sm font-bold text-orange-600">{actionLabel}</span>
+      ) : (
+        <span className="mt-auto" />
+      )}
+    </>
+  );
+
+  if (!interactive) {
+    return <div className={className}>{content}</div>;
+  }
+
+  return (
+    <button type="button" onClick={onClick} className={className}>
+      {content}
+    </button>
+  );
+};
+
+const MetricBox = ({ label, value }) => (
+  <div className="rounded-xl border border-orange-200 bg-orange-50 px-5 py-4 min-w-[160px] flex-1">
+    <div className="text-[11px] font-extrabold tracking-wider uppercase text-orange-700">
+      {label}
+    </div>
+    <div className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 mt-1.5 leading-none">
+      {value}
+    </div>
+  </div>
+);
+
+const DayGlanceCard = ({ label, value, hint, tone = 'default' }) => {
+  const toneClass = {
+    default: 'bg-slate-50 border-slate-200',
+    good: 'bg-emerald-50 border-emerald-200',
+    alert: 'bg-red-50 border-red-200',
+    emphasis: 'bg-orange-50 border-orange-200',
+  }[tone] || 'bg-slate-50 border-slate-200';
+  const valueClass = {
+    default: 'text-slate-900',
+    good: 'text-emerald-700',
+    alert: 'text-red-700',
+    emphasis: 'text-orange-600',
+  }[tone] || 'text-slate-900';
+
+  return (
+    <div className={`rounded-xl border p-4 min-h-[106px] ${toneClass}`}>
+      <div className="text-[11px] font-extrabold tracking-wider uppercase text-slate-500">
+        {label}
+      </div>
+      <div className={`text-[28px] font-extrabold tracking-tight mt-2 leading-none ${valueClass}`}>
+        {value}
+      </div>
+      {hint ? <div className="text-xs text-slate-500 mt-2">{hint}</div> : null}
+    </div>
+  );
+};
+
 const CloseDayOverview = ({
   dashboardData,
   weekDays = [],
@@ -77,6 +176,7 @@ const CloseDayOverview = ({
       const sales = entry['Sales Performance'] || {};
       const labor = entry['Labor Performance'] || {};
       const cogs = entry['COGS Performance'] || {};
+      const profit = entry.Profit || entry['Profit After COGS & Labor'] || {};
       const open = isRestaurantOpen(sales.restaurant_open ?? entry.restaurant_open ?? 1);
       const reviewed = isDayClosedForReview(entry);
       const entered = dayHasEnteredActuals(entry);
@@ -91,6 +191,7 @@ const CloseDayOverview = ({
         sales,
         labor,
         cogs,
+        profit,
       };
     });
   }, [dashboardData, weekDays, selectedDate]);
@@ -101,7 +202,9 @@ const CloseDayOverview = ({
   const salesBudget = parseAmount(dashboardData?.['Sales Performance']?.sales_budget);
   const salesActual = parseAmount(dashboardData?.['Sales Performance']?.net_sales_actual);
   const salesTickets = parseAmount(dashboardData?.['Sales Performance']?.daily_tickets);
-  const salesAvg = salesTickets > 0 ? salesActual / salesTickets : parseAmount(dashboardData?.['Sales Performance']?.average_daily_ticket);
+  const salesAvg = salesTickets > 0
+    ? salesActual / salesTickets
+    : parseAmount(dashboardData?.['Sales Performance']?.average_daily_ticket);
   const salesShort = salesBudget - salesActual;
 
   const cogsBudget = parseAmount(dashboardData?.['COGS Performance']?.cogs_budget);
@@ -116,7 +219,115 @@ const CloseDayOverview = ({
   const laborUsed = budgetUsedPercent(laborActual, laborBudget);
   const laborRate = laborHours > 0 ? laborActual / laborHours : 0;
 
+  const profitActualFromApi = parseAmount(
+    dashboardData?.Profit?.profit_after_cogs_labor
+      ?? dashboardData?.['Profit After COGS & Labor']?.profit_after_cogs_labor
+  );
+  const profitActual = profitActualFromApi || (salesActual - cogsActual - laborActual);
+  const profitProjected = salesBudget - cogsBudget - laborBudget;
+  const profitDelta = profitProjected - profitActual;
+
   const currentDay = days[selectedIndex] || days[0];
+
+  const dayGlance = useMemo(() => {
+    if (!currentDay) return null;
+    const daySalesBudget = parseAmount(currentDay.sales.sales_budget);
+    const daySalesActual = parseAmount(currentDay.sales.net_sales_actual);
+    const daySalesShort = daySalesBudget - daySalesActual;
+    const dayTickets = parseAmount(currentDay.sales.daily_tickets);
+    const dayAvg = dayTickets > 0
+      ? daySalesActual / dayTickets
+      : parseAmount(currentDay.sales.average_daily_ticket);
+
+    const dayCogsBudget = parseAmount(currentDay.cogs.cogs_budget);
+    const dayCogsActual = parseAmount(currentDay.cogs.cogs_actual);
+    const dayCogsLeft = dayCogsBudget - dayCogsActual;
+
+    const dayLaborBudget = parseAmount(currentDay.labor.budgeted_labor_dollars);
+    const dayLaborActual = parseAmount(currentDay.labor.actual_labor_dollars);
+    const dayLaborLeft = dayLaborBudget - dayLaborActual;
+    const dayHours = parseAmount(currentDay.labor.labor_hours_actual);
+
+    const dayProfitActual = parseAmount(currentDay.profit.profit_after_cogs_labor)
+      || (daySalesActual - dayCogsActual - dayLaborActual);
+    const dayProfitProjected = daySalesBudget - dayCogsBudget - dayLaborBudget;
+    const dayProfitDelta = dayProfitProjected - dayProfitActual;
+
+    return {
+      sales: {
+        value: formatMoney(daySalesActual),
+        hint: daySalesBudget > 0
+          ? `Net sales · ${formatMoney(daySalesBudget)} budget`
+          : 'Net sales for this day',
+        tone: daySalesBudget <= 0
+          ? 'default'
+          : daySalesShort > 0.009
+            ? 'emphasis'
+            : daySalesShort < -0.009
+              ? 'good'
+              : 'default',
+        vs: daySalesBudget <= 0
+          ? null
+          : daySalesShort > 0.009
+            ? `${formatMoney(daySalesShort)} below budget`
+            : daySalesShort < -0.009
+              ? `${formatMoney(Math.abs(daySalesShort))} above budget`
+              : 'On budget',
+        tickets: dayTickets,
+        avg: dayAvg,
+      },
+      cogs: {
+        value: formatMoney(dayCogsActual),
+        hint: dayCogsBudget > 0
+          ? `Actual COGS · ${formatMoney(dayCogsBudget)} budget`
+          : 'Actual COGS for this day',
+        tone: dayCogsBudget <= 0
+          ? 'default'
+          : dayCogsLeft < 0
+            ? 'alert'
+            : 'good',
+        vs: dayCogsBudget <= 0
+          ? null
+          : dayCogsLeft < 0
+            ? `${formatMoney(Math.abs(dayCogsLeft))} over budget`
+            : `${formatMoney(dayCogsLeft)} left to spend`,
+      },
+      labor: {
+        value: formatMoney(dayLaborActual),
+        hint: dayLaborBudget > 0
+          ? `Actual labor · ${formatMoney(dayLaborBudget)} budget${dayHours > 0 ? ` · ${formatHours(dayHours)}` : ''}`
+          : dayHours > 0
+            ? `${formatHours(dayHours)} worked`
+            : 'Actual labor for this day',
+        tone: dayLaborBudget <= 0
+          ? 'default'
+          : dayLaborLeft < 0
+            ? 'alert'
+            : 'good',
+        vs: dayLaborBudget <= 0
+          ? null
+          : dayLaborLeft < 0
+            ? `${formatMoney(Math.abs(dayLaborLeft))} over budget`
+            : `${formatMoney(Math.max(0, dayLaborLeft))} left to spend`,
+      },
+      profit: {
+        value: formatMoney(dayProfitActual),
+        hint: daySalesBudget > 0 || dayCogsBudget > 0 || dayLaborBudget > 0
+          ? `Projected ${formatMoney(dayProfitProjected)}`
+          : 'Sales − COGS − Labor',
+        tone: Math.abs(dayProfitDelta) < 0.01
+          ? 'default'
+          : dayProfitDelta > 0
+            ? 'alert'
+            : 'good',
+        vs: Math.abs(dayProfitDelta) < 0.01
+          ? 'On projection'
+          : dayProfitDelta > 0
+            ? `${formatMoney(dayProfitDelta)} under projection`
+            : `${formatMoney(Math.abs(dayProfitDelta))} over projection`,
+      },
+    };
+  }, [currentDay]);
 
   const loadDay = (index) => {
     const day = days[index];
@@ -234,8 +445,8 @@ const CloseDayOverview = ({
       setPanelOpen(false);
       message.success(
         reviewed
-          ? `${currentDay.dayName} saved and closed.`
-          : `${currentDay.dayName} saved. You can close it when ready.`
+          ? `${currentDay.dayName} saved and marked complete.`
+          : `${currentDay.dayName} saved. You can mark it complete when ready.`
       );
     } catch (error) {
       message.error(error?.message || 'Could not save this day.');
@@ -245,11 +456,52 @@ const CloseDayOverview = ({
   };
 
   const tileStatus = (day) => {
-    if (!day.open) return { label: 'Closed · no service', className: 'bg-slate-100 border-slate-200', status: 'text-slate-500' };
-    if (day.reviewed) return { label: '✓ Closed', className: 'bg-emerald-50 border-emerald-200', status: 'text-emerald-700' };
-    if (day.entered) return { label: 'Saved · open', className: 'bg-amber-50 border-amber-200', status: 'text-amber-700' };
-    return { label: 'Needs review', className: 'bg-slate-50 border-slate-200', status: 'text-amber-700' };
+    if (!day.open) {
+      return {
+        label: 'Closed · no service',
+        className: 'bg-slate-100 border-slate-200',
+        status: 'text-slate-500',
+      };
+    }
+    if (day.reviewed) {
+      return {
+        label: '✓ Complete',
+        className: 'bg-emerald-50 border-emerald-200',
+        status: 'text-emerald-700',
+      };
+    }
+    if (day.entered) {
+      return {
+        label: 'Saved · open',
+        className: 'bg-amber-50 border-amber-200',
+        status: 'text-amber-700',
+      };
+    }
+    return {
+      label: 'Needs review',
+      className: 'bg-slate-50 border-slate-200',
+      status: 'text-amber-700',
+    };
   };
+
+  const salesBadgeDisplay = salesBudget <= 0
+    ? null
+    : salesShort > 0.009
+      ? { text: `${formatMoney(salesShort)} below budget`, className: 'text-red-700 bg-red-50' }
+      : salesShort < -0.009
+        ? { text: `${formatMoney(Math.abs(salesShort))} above budget`, className: 'text-emerald-700 bg-emerald-50' }
+        : { text: 'On budget', className: 'text-emerald-700 bg-emerald-50' };
+  const cogsBadgeDisplay = cogsBudget <= 0
+    ? null
+    : cogsLeft < 0
+      ? { text: `${formatMoney(Math.abs(cogsLeft))} over budget`, className: 'text-red-700 bg-red-50' }
+      : { text: `${formatMoney(cogsLeft)} left to spend`, className: 'text-emerald-700 bg-emerald-50' };
+  const laborBadgeDisplay = laborBudget <= 0
+    ? null
+    : laborLeft < 0
+      ? { text: `${formatMoney(Math.abs(laborLeft))} over budget`, className: 'text-red-700 bg-red-50' }
+      : { text: `${formatMoney(Math.max(0, laborLeft))} left to spend`, className: 'text-emerald-700 bg-emerald-50' };
+  const profitBadgeDisplay = varianceBadge(profitDelta, { higherIsBetter: true });
 
   return (
     <div className="space-y-4">
@@ -257,9 +509,70 @@ const CloseDayOverview = ({
         <h2 className="text-xl font-bold text-slate-800 m-0">What is Close Day?</h2>
         <p className="text-sm text-slate-500 mt-2 mb-0 leading-relaxed">
           Close Day is your daily check-in: enter or sync the day&apos;s <strong className="text-slate-700">net sales, labor, and COGS</strong>,
-          review the numbers, then mark the day closed. Closing a day means its figures are ready for your weekly
+          review the numbers, then mark the day complete. Completing a day means its figures are ready for your weekly
           performance view. You can reopen a day to correct it. This does not mark the restaurant as closed for service.
         </p>
+      </section>
+
+      <section className="bg-white border border-slate-200 rounded-2xl p-5">
+        <h2 className="text-[22px] font-bold text-slate-800 m-0">Your week at a glance</h2>
+        <p className="text-sm text-slate-500 mt-1 mb-5">Choose a category to see its weekly totals and daily actuals.</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+          <GlanceCard
+            label="Sales"
+            value={formatMoney(salesActual)}
+            hint={`Net sales · ${formatMoney(salesBudget)} budget`}
+            badge={salesBadgeDisplay}
+            actionLabel="Open Sales"
+            onClick={() => onOpenSection?.('sales')}
+          />
+          <GlanceCard
+            label="COGS"
+            value={formatMoney(cogsActual)}
+            hint={`Actual COGS · ${formatMoney(cogsBudget)} budget`}
+            badge={cogsBadgeDisplay}
+            actionLabel="Open COGS"
+            onClick={() => onOpenSection?.('cogs')}
+          />
+          <GlanceCard
+            label="Labor"
+            value={formatMoney(laborActual)}
+            hint={`Actual labor · ${formatMoney(laborBudget)} budget`}
+            badge={laborBadgeDisplay}
+            actionLabel="Open Labor"
+            onClick={() => onOpenSection?.('labor')}
+          />
+          <GlanceCard
+            label="Profit"
+            value={formatMoney(profitActual)}
+            hint={`After COGS & labor · ${formatMoney(profitProjected)} projected`}
+            badge={profitBadgeDisplay}
+            interactive={false}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
+          <MetricBox
+            label="Tickets this week"
+            value={salesTickets ? Math.round(salesTickets).toLocaleString('en-US') : '—'}
+          />
+          <MetricBox
+            label="Average ticket"
+            value={salesTickets ? formatMoney(salesAvg) : '—'}
+          />
+        </div>
+
+        <div className="flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-4 mt-4 text-sm text-slate-500">
+          <span>
+            {enteredCount} of 7 days entered · {closedCount} of 7 days complete
+            {cogsUsed > 0 || laborUsed > 0
+              ? ` · COGS ${cogsUsed}% used · Labor ${laborUsed}% used`
+              : ''}
+          </span>
+          {laborHours > 0 ? (
+            <span>{formatHours(laborHours)} · {formatMoney(laborRate)}/hr</span>
+          ) : null}
+        </div>
       </section>
 
       <section className="bg-white border border-slate-200 rounded-xl p-5">
@@ -267,7 +580,7 @@ const CloseDayOverview = ({
           <div>
             <h2 className="text-xl font-bold text-slate-800 m-0">Your seven days</h2>
             <p className="text-sm text-slate-500 mt-1 mb-0">
-              {enteredCount} of 7 days entered · {closedCount} of 7 days closed. Select a day to review or update it.
+              {enteredCount} of 7 days entered · {closedCount} of 7 days complete. Select a day to review or update it.
             </p>
           </div>
           <Button type="primary" className="!bg-orange-500 !border-orange-500 font-semibold" onClick={openNextOpenDay}>
@@ -299,129 +612,142 @@ const CloseDayOverview = ({
       </section>
 
       {panelOpen && currentDay ? (
-        <section className="bg-white border border-slate-200 rounded-xl p-5">
-          <h2 className="text-xl font-bold text-slate-800 m-0">Enter a day</h2>
-          <p className="text-sm text-slate-500 mt-1">
-            Enter net sales without tax, tips, or service charges. Add actual labor hours and cost, plus COGS spent.
-            Saving keeps the day open until you mark it closed.
-          </p>
-          <label className="grid gap-1 text-sm font-bold text-slate-600 mb-4 max-w-xs">
-            Day
-            <Select
-              value={String(selectedIndex)}
-              onChange={(value) => loadDay(Number(value))}
-              options={days.map((day, index) => ({
-                value: String(index),
-                label: `${day.date.format('ddd')} · ${day.date.format('MMM D')}${day.open ? '' : ' (no service)'}`,
-              }))}
-            />
-          </label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {channels.in_store ? (
-              <label className="grid gap-1 text-sm font-bold text-slate-600">
-                In-store sales ($)
-                <Input value={form.instore} onChange={(e) => setForm((prev) => ({ ...prev, instore: e.target.value }))} />
-              </label>
-            ) : null}
-            {channels.from_app ? (
-              <label className="grid gap-1 text-sm font-bold text-slate-600">
-                App sales ($)
-                <Input value={form.fromApp} onChange={(e) => setForm((prev) => ({ ...prev, fromApp: e.target.value }))} />
-              </label>
-            ) : null}
-            {channels.online ? (
-              <label className="grid gap-1 text-sm font-bold text-slate-600">
-                Online sales ($)
-                <Input value={form.online} onChange={(e) => setForm((prev) => ({ ...prev, online: e.target.value }))} />
-              </label>
-            ) : null}
-            {providers.map((provider) => {
-              const key = providerFieldName(provider);
-              return (
-                <label key={key} className="grid gap-1 text-sm font-bold text-slate-600">
-                  {provider.provider_name} sales ($)
-                  <Input
-                    value={form.providers[key] || ''}
-                    onChange={(e) => setForm((prev) => ({
-                      ...prev,
-                      providers: { ...prev.providers, [key]: e.target.value },
-                    }))}
+        <>
+          {dayGlance ? (
+            <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 mb-4">
+                <div>
+                  <h2 className="text-lg font-bold text-orange-600 m-0">Day at a glance</h2>
+                  <p className="text-xs text-slate-500 mt-1 mb-0">
+                    {currentDay.date.format('dddd, MMM D')} — same snapshot style as your Sales, COGS, and Labor tabs.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+                <DayGlanceCard
+                  label="Sales"
+                  value={dayGlance.sales.value}
+                  hint={[dayGlance.sales.hint, dayGlance.sales.vs].filter(Boolean).join(' · ')}
+                  tone={dayGlance.sales.tone}
+                />
+                <DayGlanceCard
+                  label="COGS"
+                  value={dayGlance.cogs.value}
+                  hint={[dayGlance.cogs.hint, dayGlance.cogs.vs].filter(Boolean).join(' · ')}
+                  tone={dayGlance.cogs.tone}
+                />
+                <DayGlanceCard
+                  label="Labor"
+                  value={dayGlance.labor.value}
+                  hint={[dayGlance.labor.hint, dayGlance.labor.vs].filter(Boolean).join(' · ')}
+                  tone={dayGlance.labor.tone}
+                />
+                <DayGlanceCard
+                  label="Profit"
+                  value={dayGlance.profit.value}
+                  hint={[dayGlance.profit.hint, dayGlance.profit.vs].filter(Boolean).join(' · ')}
+                  tone={dayGlance.profit.tone}
+                />
+              </div>
+              {(dayGlance.sales.tickets > 0) ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+                  <MetricBox
+                    label="Tickets today"
+                    value={Math.round(dayGlance.sales.tickets).toLocaleString('en-US')}
                   />
-                </label>
-              );
-            })}
-            <label className="grid gap-1 text-sm font-bold text-slate-600">
-              Number of tickets
-              <Input value={form.tickets} onChange={(e) => setForm((prev) => ({ ...prev, tickets: e.target.value }))} />
-            </label>
-            {showHours ? (
-              <label className="grid gap-1 text-sm font-bold text-slate-600">
-                Labor hours
-                <Input value={form.hours} onChange={(e) => setForm((prev) => ({ ...prev, hours: e.target.value }))} />
-              </label>
-            ) : null}
-            {showLaborCost ? (
-              <label className="grid gap-1 text-sm font-bold text-slate-600">
-                Labor cost ($)
-                <Input value={form.labor} onChange={(e) => setForm((prev) => ({ ...prev, labor: e.target.value }))} />
-              </label>
-            ) : null}
-            <label className="grid gap-1 text-sm font-bold text-slate-600">
-              COGS spent ($)
-              <Input value={form.cogs} onChange={(e) => setForm((prev) => ({ ...prev, cogs: e.target.value }))} />
-            </label>
-          </div>
-          <div className="flex flex-wrap gap-2 mt-4">
-            <Button type="primary" className="!bg-orange-500 !border-orange-500 font-semibold" loading={saving} onClick={() => saveDay(false)}>
-              Save day
-            </Button>
-            <Button loading={saving} onClick={() => saveDay(true)}>
-              {currentDay.reviewed ? 'Save & reopen day' : 'Save & close day'}
-            </Button>
-            <Button onClick={() => setPanelOpen(false)}>Cancel</Button>
-          </div>
-        </section>
-      ) : null}
+                  <MetricBox
+                    label="Average ticket"
+                    value={formatMoney(dayGlance.sales.avg)}
+                  />
+                </div>
+              ) : null}
+            </section>
+          ) : null}
 
-      <section className="bg-white border border-slate-200 rounded-2xl p-5">
-        <h2 className="text-[22px] font-bold text-slate-800 m-0">Your week at a glance</h2>
-        <p className="text-sm text-slate-500 mt-1 mb-5">Choose a category to see its weekly totals and daily actuals.</p>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-          <button type="button" onClick={() => onOpenSection?.('sales')} className="text-left bg-slate-50 border border-slate-200 hover:border-orange-400 rounded-xl p-5 min-h-[210px] flex flex-col gap-2">
-            <span className="text-orange-600 font-extrabold">Sales</span>
-            <strong className="text-[31px] leading-none text-slate-800">{formatMoney(salesActual)}</strong>
-            <small className="text-slate-500">Net sales · {formatMoney(salesBudget)} budget</small>
-            <span className={`text-sm font-bold rounded-md px-2 py-1 w-fit ${salesShort > 0.009 ? 'text-red-700 bg-red-50' : 'text-emerald-700 bg-emerald-50'}`}>
-              {salesShort > 0.009 ? `${formatMoney(salesShort)} below budget` : salesShort < -0.009 ? `${formatMoney(Math.abs(salesShort))} above budget` : 'On budget'}
-            </span>
-            <span className="mt-auto text-sm font-bold text-orange-600">Open Sales</span>
-          </button>
-          <button type="button" onClick={() => onOpenSection?.('cogs')} className="text-left bg-slate-50 border border-slate-200 hover:border-orange-400 rounded-xl p-5 min-h-[210px] flex flex-col gap-2">
-            <span className="text-orange-600 font-extrabold">COGS</span>
-            <strong className="text-[31px] leading-none text-slate-800">{formatMoney(cogsActual)}</strong>
-            <small className="text-slate-500">Actual COGS · {formatMoney(cogsBudget)} budget</small>
-            <span className={`text-sm font-bold rounded-md px-2 py-1 w-fit ${cogsLeft < 0 ? 'text-red-700 bg-red-50' : 'text-emerald-700 bg-emerald-50'}`}>
-              {cogsLeft < 0 ? `${formatMoney(Math.abs(cogsLeft))} over budget` : `${formatMoney(cogsLeft)} left to spend`}
-            </span>
-            <span className="mt-auto text-sm font-bold text-orange-600">Open COGS</span>
-          </button>
-          <button type="button" onClick={() => onOpenSection?.('labor')} className="text-left bg-slate-50 border border-slate-200 hover:border-orange-400 rounded-xl p-5 min-h-[210px] flex flex-col gap-2">
-            <span className="text-orange-600 font-extrabold">Labor</span>
-            <strong className="text-[31px] leading-none text-slate-800">{formatMoney(laborActual)}</strong>
-            <small className="text-slate-500">Actual labor · {formatMoney(laborBudget)} budget</small>
-            <span className={`text-sm font-bold rounded-md px-2 py-1 w-fit ${laborLeft < 0 ? 'text-red-700 bg-red-50' : 'text-emerald-700 bg-emerald-50'}`}>
-              {laborLeft < 0 ? `${formatMoney(Math.abs(laborLeft))} over budget` : `${formatMoney(Math.max(0, laborLeft))} left to spend`}
-            </span>
-            <span className="mt-auto text-sm font-bold text-orange-600">Open Labor</span>
-          </button>
-        </div>
-        <div className="flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-4 mt-4 text-sm text-slate-500">
-          <span>{enteredCount} of 7 days entered · {closedCount} of 7 days closed</span>
-          <span>
-            {salesTickets ? `${salesTickets} tickets · ${formatMoney(salesAvg)} average` : laborHours ? `${formatHours(laborHours)} · ${formatMoney(laborRate)}/hr` : 'Review each category for daily actuals'}
-          </span>
-        </div>
-      </section>
+          <section className="bg-white border border-slate-200 rounded-xl p-5">
+            <h2 className="text-xl font-bold text-slate-800 m-0">Enter a day</h2>
+            <p className="text-sm text-slate-500 mt-1">
+              Enter net sales without tax, tips, or service charges. Add actual labor hours and cost, plus COGS spent.
+              Saving keeps the day open until you mark it complete.
+            </p>
+            <label className="grid gap-1 text-sm font-bold text-slate-600 mb-4 max-w-xs">
+              Day
+              <Select
+                value={String(selectedIndex)}
+                onChange={(value) => loadDay(Number(value))}
+                options={days.map((day, index) => ({
+                  value: String(index),
+                  label: `${day.date.format('ddd')} · ${day.date.format('MMM D')}${day.open ? '' : ' (no service)'}`,
+                }))}
+              />
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {channels.in_store ? (
+                <label className="grid gap-1 text-sm font-bold text-slate-600">
+                  In-store sales ($)
+                  <Input value={form.instore} onChange={(e) => setForm((prev) => ({ ...prev, instore: e.target.value }))} />
+                </label>
+              ) : null}
+              {channels.from_app ? (
+                <label className="grid gap-1 text-sm font-bold text-slate-600">
+                  App sales ($)
+                  <Input value={form.fromApp} onChange={(e) => setForm((prev) => ({ ...prev, fromApp: e.target.value }))} />
+                </label>
+              ) : null}
+              {channels.online ? (
+                <label className="grid gap-1 text-sm font-bold text-slate-600">
+                  Online sales ($)
+                  <Input value={form.online} onChange={(e) => setForm((prev) => ({ ...prev, online: e.target.value }))} />
+                </label>
+              ) : null}
+              {providers.map((provider) => {
+                const key = providerFieldName(provider);
+                return (
+                  <label key={key} className="grid gap-1 text-sm font-bold text-slate-600">
+                    {provider.provider_name} sales ($)
+                    <Input
+                      value={form.providers[key] || ''}
+                      onChange={(e) => setForm((prev) => ({
+                        ...prev,
+                        providers: { ...prev.providers, [key]: e.target.value },
+                      }))}
+                    />
+                  </label>
+                );
+              })}
+              <label className="grid gap-1 text-sm font-bold text-slate-600">
+                Number of tickets
+                <Input value={form.tickets} onChange={(e) => setForm((prev) => ({ ...prev, tickets: e.target.value }))} />
+              </label>
+              {showHours ? (
+                <label className="grid gap-1 text-sm font-bold text-slate-600">
+                  Labor hours
+                  <Input value={form.hours} onChange={(e) => setForm((prev) => ({ ...prev, hours: e.target.value }))} />
+                </label>
+              ) : null}
+              {showLaborCost ? (
+                <label className="grid gap-1 text-sm font-bold text-slate-600">
+                  Labor cost ($)
+                  <Input value={form.labor} onChange={(e) => setForm((prev) => ({ ...prev, labor: e.target.value }))} />
+                </label>
+              ) : null}
+              <label className="grid gap-1 text-sm font-bold text-slate-600">
+                COGS spent ($)
+                <Input value={form.cogs} onChange={(e) => setForm((prev) => ({ ...prev, cogs: e.target.value }))} />
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-2 mt-4">
+              <Button type="primary" className="!bg-orange-500 !border-orange-500 font-semibold" loading={saving} onClick={() => saveDay(false)}>
+                Save day
+              </Button>
+              <Button loading={saving} onClick={() => saveDay(true)}>
+                {currentDay.reviewed ? 'Save & reopen day' : 'Save & complete day'}
+              </Button>
+              <Button onClick={() => setPanelOpen(false)}>Cancel</Button>
+            </div>
+          </section>
+        </>
+      ) : null}
     </div>
   );
 };

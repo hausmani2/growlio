@@ -596,6 +596,9 @@ const FoodCostingPage = () => {
   const [menuEditorTab, setMenuEditorTab] = useState('ingredients');
   const packagingTouchedRef = useRef(false);
   const applyingStandardRef = useRef(false);
+  // When Action Center opens an editor, return here after save/cancel
+  // so users can work through the list without landing on Ingredients/Menu.
+  const editorReturnTabRef = useRef(null);
   const watchedCategory = Form.useWatch('category', menuForm);
   const watchedSize = Form.useWatch('size_label', menuForm);
 
@@ -2125,8 +2128,13 @@ const FoodCostingPage = () => {
   };
 
   const openIngredientFromSuggestion = async (suggestion) => {
-    setActiveTab('ingredients');
-    loadTabData('ingredients');
+    const returnTo = suggestion.returnTo || null;
+    if (returnTo) {
+      editorReturnTabRef.current = returnTo;
+    } else {
+      setActiveTab('ingredients');
+      loadTabData('ingredients');
+    }
     const searchName = suggestion.ingredient_name || '';
     if (searchName) setIngredientSearch(searchName);
 
@@ -2180,6 +2188,9 @@ const FoodCostingPage = () => {
       }
     } catch {
       // fall through
+    }
+    if (returnTo) {
+      editorReturnTabRef.current = null;
     }
     message.warning(
       searchName
@@ -2268,7 +2279,10 @@ const FoodCostingPage = () => {
     is_confirmed: true,
   });
 
-  const openCreateMenuItem = () => {
+  const openCreateMenuItem = ({ keepReturnOrigin = false } = {}) => {
+    if (!keepReturnOrigin) {
+      editorReturnTabRef.current = null;
+    }
     setEditingMenuItem(null);
     packagingTouchedRef.current = false;
     setNoPackagingRequired(false);
@@ -2329,13 +2343,50 @@ const FoodCostingPage = () => {
     loadRecipeIngredientChoices();
   };
 
+  const returnToEditorOrigin = useCallback(() => {
+    const returnTab = editorReturnTabRef.current;
+    editorReturnTabRef.current = null;
+    if (!returnTab) return;
+    setActiveTab(returnTab);
+    loadTabData(returnTab);
+    if (returnTab === 'dashboard') {
+      refresh(['dashboard']);
+      window.setTimeout(() => {
+        document
+          .getElementById('menu-intelligence-action-center')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 150);
+    }
+  }, [loadTabData, refresh]);
+
+  const closeMenuItemEditor = useCallback(
+    ({ restoreOrigin = false } = {}) => {
+      setMenuModalOpen(false);
+      if (restoreOrigin || editorReturnTabRef.current) {
+        returnToEditorOrigin();
+      }
+    },
+    [returnToEditorOrigin]
+  );
+
+  const closeIngredientModalAndRestore = useCallback(() => {
+    closeIngredientModal();
+    if (editorReturnTabRef.current && !menuModalOpen) {
+      returnToEditorOrigin();
+    }
+  }, [menuModalOpen, returnToEditorOrigin]);
+
   const goToMenuItem = (record, options = {}) => {
     if (!record) return;
-    if (activeTab !== 'menu') {
+    const { returnTo, ...editOptions } = options;
+    editorReturnTabRef.current = returnTo || null;
+    // Stay on the origin tab (e.g. Dashboard Action Center) so closing the
+    // editor does not strand the user on Menu / Ingredients.
+    if (!returnTo && activeTab !== 'menu') {
       setActiveTab('menu');
       loadTabData('menu');
     }
-    openEditMenuItem(record, options);
+    openEditMenuItem(record, editOptions);
   };
 
   const clearHighImpactFilter = () => {
@@ -2347,6 +2398,8 @@ const FoodCostingPage = () => {
 
   const handleIntelligenceAction = async (action, payload = {}) => {
     const menuItemId = payload.menu_item_id || payload.id;
+    // Action Center lives on Dashboard — return there after the editor closes.
+    const returnToDashboard = activeTab === 'dashboard' ? 'dashboard' : null;
     const focusTabForIssue = (issue) => {
       if (issue === 'packaging_unreviewed') return 'packaging';
       return 'ingredients';
@@ -2355,10 +2408,11 @@ const FoodCostingPage = () => {
       if (!id) return false;
       try {
         const record = await fetchMenuItem(id);
-        goToMenuItem(record, { focusTab });
+        goToMenuItem(record, { focusTab, returnTo: returnToDashboard });
         return true;
       } catch {
         message.warning('Could not open that menu item. Showing the menu list instead.');
+        editorReturnTabRef.current = null;
         setActiveTab('menu');
         loadTabData('menu');
         return false;
@@ -2387,7 +2441,8 @@ const FoodCostingPage = () => {
         handleImportMenuFromSquare();
         break;
       case 'add_menu_item':
-        openCreateMenuItem();
+        if (returnToDashboard) editorReturnTabRef.current = returnToDashboard;
+        openCreateMenuItem({ keepReturnOrigin: Boolean(returnToDashboard) });
         break;
       case 'view_menu':
       case 'start_top_sellers':
@@ -2437,6 +2492,7 @@ const FoodCostingPage = () => {
             focus:
               payload.focus ||
               (payload.issue === 'estimated_or_missing_cost' ? 'cost' : null),
+            returnTo: returnToDashboard,
           });
           break;
         }
@@ -2616,8 +2672,11 @@ const FoodCostingPage = () => {
       const saved = editingMenuItem
         ? await updateMenuItem(editingMenuItem.id, payload)
         : await createMenuItem(payload);
-      setMenuModalOpen(false);
-      refresh(['dashboard', 'menu']);
+      const returningToOrigin = Boolean(editorReturnTabRef.current);
+      closeMenuItemEditor({ restoreOrigin: true });
+      if (!returningToOrigin) {
+        refresh(['dashboard', 'menu']);
+      }
       showConfidenceSaveFeedback(saved?.save_feedback, {
         fallback: editingMenuItem ? 'Menu item updated' : 'Menu item created',
         onConfirmPortions: () => {
@@ -2919,8 +2978,11 @@ const FoodCostingPage = () => {
       title: 'Purchase',
       key: 'purchase',
       render: (_, r) => {
+        // Packaging is purchase unit × contents only — never show leftover
+        // ingredient-style inner packs (they double-count unit cost).
+        const isPackaging = r.item_type === 'packaging';
         const inner =
-          r.purchase_inner_pack_qty && r.purchase_inner_pack_type
+          !isPackaging && r.purchase_inner_pack_qty && r.purchase_inner_pack_type
             ? `${r.purchase_inner_pack_qty} ${r.purchase_inner_pack_type}`
             : '';
         const contents = r.purchase_contents_qty
@@ -3976,7 +4038,7 @@ const FoodCostingPage = () => {
           invoiceLineAddingIndex == null &&
           menuLineAttach == null
         }
-        onCancel={closeIngredientModal}
+        onCancel={closeIngredientModalAndRestore}
         saveIngredient={persistIngredient}
         onVendorsChanged={() => refresh(['vendors'])}
         onSaved={(result, options = {}) => {
@@ -4008,7 +4070,7 @@ const FoodCostingPage = () => {
             setIngredientModalFocus(null);
             return;
           }
-          closeIngredientModal();
+          closeIngredientModalAndRestore();
         }}
       />
 
@@ -4028,6 +4090,10 @@ const FoodCostingPage = () => {
           setPackagingPrefill(null);
           setInvoiceLineAddingIndex(null);
           setMenuLineAttach(null);
+          // Standalone packaging edit from Action Center → return to dashboard.
+          if (editorReturnTabRef.current && !menuModalOpen) {
+            returnToEditorOrigin();
+          }
         }}
         saveIngredient={persistIngredient}
         onVendorsChanged={() => refresh(['vendors'])}
@@ -4072,6 +4138,10 @@ const FoodCostingPage = () => {
           setPackagingPrefill(null);
           setInvoiceLineAddingIndex(null);
           setMenuLineAttach(null);
+          // Keep Action Center return when packaging was attached inside the menu editor.
+          if (editorReturnTabRef.current && !menuModalOpen && !menuAttach) {
+            returnToEditorOrigin();
+          }
         }}
       />
 
@@ -4079,7 +4149,7 @@ const FoodCostingPage = () => {
       <Modal
         title={editingMenuItem ? 'Edit menu item' : 'Add menu item'}
         open={menuModalOpen}
-        onCancel={() => setMenuModalOpen(false)}
+        onCancel={() => closeMenuItemEditor({ restoreOrigin: true })}
         footer={null}
         centered
         destroyOnClose

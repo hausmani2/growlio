@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Spin, message } from 'antd';
-import { CheckOutlined, InfoCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import {
+  CheckOutlined,
+  EditOutlined,
+  InfoCircleOutlined,
+  ReloadOutlined,
+} from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
 import useLioFeatureUsage from '../../hooks/useLioFeatureUsage';
 import {
@@ -21,7 +27,9 @@ const BudgetPlanLioCard = ({
   selectedScope,
   onApplied,
   onViewWeek,
+  canEditTargets = false,
 }) => {
+  const navigate = useNavigate();
   const { planLoading, locked, remainingCopy, lockFeature } =
     useLioFeatureUsage(LIO_FEATURE.BUDGET);
   const [loading, setLoading] = useState(false);
@@ -147,16 +155,42 @@ const BudgetPlanLioCard = ({
             ) : null}
           </div>
         </div>
-        <Button
-          size="small"
-          icon={<ReloadOutlined />}
-          loading={loading}
-          onClick={loadRecommendations}
-          disabled={locked}
-          className="self-start sm:mt-1"
-        >
-          Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:mt-1">
+          {canEditTargets ? (
+            <>
+              <Button
+                size="small"
+                icon={<EditOutlined />}
+                onClick={() => navigate('/dashboard/food-cost-details')}
+              >
+                Edit Food
+              </Button>
+              <Button
+                size="small"
+                icon={<EditOutlined />}
+                onClick={() => navigate('/dashboard/labor-information')}
+              >
+                Edit Labor
+              </Button>
+              <Button
+                size="small"
+                icon={<EditOutlined />}
+                onClick={() => navigate('/dashboard/food-cost-details')}
+              >
+                Edit COGS
+              </Button>
+            </>
+          ) : null}
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            loading={loading}
+            onClick={loadRecommendations}
+            disabled={locked}
+          >
+            Refresh
+          </Button>
+        </div>
       </div>
 
       <p className="text-base sm:text-lg font-semibold text-gray-900 m-0">

@@ -527,15 +527,21 @@ const createAuthSlice = (set, get) => {
         
         // Handle different error response formats
         let errorMessage = 'Registration failed. Please try again.';
+        let needsPasswordSetup = false;
+        let accountExists = false;
         
         if (error.response?.data) {
           const errorData = error.response.data;
-          
+          needsPasswordSetup = Boolean(errorData.needs_password_setup);
+          accountExists =
+            errorData.needs_password_setup === false &&
+            Boolean(errorData.email_address || errorData.email);
+
           // Handle non_field_errors format
           if (errorData.non_field_errors && Array.isArray(errorData.non_field_errors)) {
             errorMessage = errorData.non_field_errors[0];
           }
-          // Handle message format
+          // Prefer explicit guidance message for invite / existing-account cases
           else if (errorData.message) {
             errorMessage = errorData.message;
           }
@@ -550,6 +556,14 @@ const createAuthSlice = (set, get) => {
               errorMessage = Array.isArray(fieldErrors[0]) ? fieldErrors[0][0] : fieldErrors[0];
             }
           }
+
+          if (
+            !needsPasswordSetup &&
+            typeof errorMessage === 'string' &&
+            /already exists/i.test(errorMessage)
+          ) {
+            accountExists = true;
+          }
         } else if (error.message) {
           errorMessage = error.message;
         }
@@ -559,8 +573,13 @@ const createAuthSlice = (set, get) => {
           error: errorMessage,
           isAuthenticated: false 
         }));
-        
-        throw new Error(errorMessage);
+
+        return {
+          success: false,
+          error: errorMessage,
+          needsPasswordSetup,
+          accountExists,
+        };
       }
     },
     

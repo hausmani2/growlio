@@ -1130,6 +1130,7 @@ const SummaryDashboard = () => {
                   startDate={calendarDateRange?.[0]?.format('YYYY-MM-DD')}
                   endDate={calendarDateRange?.[1]?.format('YYYY-MM-DD')}
                   selectedScope={selectedPlanScope}
+                  canEditTargets={canCreateBudget}
                   onViewWeek={() => setSelectedPlanScope({ type: 'week' })}
                   onApplied={async () => {
                     if (calendarDateRange && calendarDateRange.length === 2) {
