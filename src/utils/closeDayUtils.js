@@ -117,9 +117,18 @@ export const readThirdPartyAmount = (salesPerformance, provider) => {
   return parseAmount(fromTps ?? salesPerformance?.[field]);
 };
 
+export const sumOpenDayValues = (days, readValue) =>
+  (days || []).reduce((sum, day) => {
+    if (!day?.open) return sum;
+    return sum + parseAmount(readValue(day));
+  }, 0);
+
 export const budgetUsedPercent = (actual, budget) => {
   const a = parseAmount(actual);
   const b = parseAmount(budget);
   if (!(b > 0)) return 0;
   return (a / b) * 100;
 };
+
+export const formatUsedPercent = (actual, budget) =>
+  `${budgetUsedPercent(actual, budget).toFixed(1)}%`;

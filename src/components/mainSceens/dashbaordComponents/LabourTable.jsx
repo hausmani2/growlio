@@ -1356,13 +1356,29 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
   const laborUsedPct = laborDollarsBudget > 0 ? (laborDollarsActual / laborDollarsBudget) * 100 : 0;
   const laborRate = laborHoursActual > 0 ? laborDollarsActual / laborHoursActual : 0;
   const laborSalesDays = laborDaily.filter((day) => day.restaurantOpen !== false);
-  const laborPctSales = laborSalesDays.length
-    ? laborSalesDays.reduce((sum, day) => {
-        const netSales = getNetSalesForDate(day.date);
-        const actualLabor = parseAmount(day.actualLaborDollars);
-        return sum + (netSales > 0 ? (actualLabor / netSales) * 100 : 0);
-      }, 0) / laborSalesDays.length
-    : 0;
+  const weekNetSales = laborSalesDays.reduce((sum, day) => {
+    const entry = (dashboardData?.daily_entries || []).find((row) => (
+      dayjs(row.date).format('YYYY-MM-DD') === dayjs(day.date).format('YYYY-MM-DD')
+    ));
+    return sum + parseAmount(entry?.['Sales Performance']?.net_sales_actual);
+  }, 0);
+  const laborPctSales = weekNetSales > 0 ? (laborDollarsActual / weekNetSales) * 100 : 0;
+  const laborDailyPctSales = (() => {
+    const daysWithSales = laborSalesDays.filter((day) => {
+      const entry = (dashboardData?.daily_entries || []).find((row) => (
+        dayjs(row.date).format('YYYY-MM-DD') === dayjs(day.date).format('YYYY-MM-DD')
+      ));
+      return parseAmount(entry?.['Sales Performance']?.net_sales_actual) > 0;
+    });
+    if (!daysWithSales.length) return 0;
+    return daysWithSales.reduce((sum, day) => {
+      const entry = (dashboardData?.daily_entries || []).find((row) => (
+        dayjs(row.date).format('YYYY-MM-DD') === dayjs(day.date).format('YYYY-MM-DD')
+      ));
+      const netSales = parseAmount(entry?.['Sales Performance']?.net_sales_actual);
+      return sum + (parseAmount(day.actualLaborDollars) / netSales) * 100;
+    }, 0) / daysWithSales.length;
+  })();
   const laborWeekLabel = (() => {
     const start = weekDays.length > 0 ? weekDays[0].date : selectedDate;
     if (!start) return '';
@@ -1375,7 +1391,7 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
     { label: 'Budgeted labor', value: formatMoney(laborDollarsBudget) },
     ...(getLaborRecordMethod() !== 'hours-only' ? [{ label: 'Actual labor', value: formatMoney(laborDollarsActual), negative: laborDollarsActual > laborDollarsBudget }] : []),
     { label: 'Actual hourly rate', value: `${formatMoney(laborRate)}/hr`, hint: 'Calculated from actual dollars ÷ hours' },
-    { label: 'Average daily labor % of sales', value: `${laborPctSales.toFixed(1)}%` },
+    { label: 'Average daily labor % of sales', value: `${laborDailyPctSales.toFixed(1)}%` },
     { label: 'Remaining labor $ based on actual labor rate', value: formatMoney(Math.max(0, laborLeft)) },
     { label: 'Over weekly budget', value: formatMoney(Math.max(0, -laborLeft)), negative: laborLeft < 0, hint: 'Actual less budget' },
   ];

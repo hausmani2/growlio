@@ -39,21 +39,19 @@ const formatNumber = (value) => {
 };
 
 const getWeeklyNetSalesFromDashboard = (dashboardData) => {
+  const entries = dashboardData?.daily_entries || [];
+  if (entries.length) {
+    return formatNumber(entries.reduce((sum, entry) => {
+      const open = entry?.['Sales Performance']?.restaurant_open;
+      if (open === false || open === 0 || open === '0') return sum;
+      return sum + formatNumber(entry?.['Sales Performance']?.net_sales_actual);
+    }, 0));
+  }
+
   const cogsWeeklyNetSales = formatNumber(dashboardData?.["COGS Performance"]?.weekly_net_sales);
   if (cogsWeeklyNetSales > 0) return cogsWeeklyNetSales;
 
-  const salesWeeklyNetSales = formatNumber(dashboardData?.["Sales Performance"]?.net_sales_actual);
-  if (salesWeeklyNetSales > 0) return salesWeeklyNetSales;
-
-  return formatNumber(
-    dashboardData?.daily_entries?.reduce((sum, entry) => {
-      const dailyNetSales =
-        formatNumber(entry?.['Sales Performance']?.daily_net_sales) ||
-        formatNumber(entry?.['Sales Performance']?.net_sales_actual) ||
-        formatNumber(entry?.['COGS Performance']?.daily_net_sales);
-      return sum + dailyNetSales;
-    }, 0) || 0
-  );
+  return formatNumber(dashboardData?.["Sales Performance"]?.net_sales_actual);
 };
 
 const CogsTable = ({ selectedDate, weekDays = [], dashboardData = null, refreshDashboardData = null }) => {

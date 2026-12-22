@@ -12,6 +12,7 @@ import {
   dayHasEnteredActuals,
   formatHours,
   formatMoney,
+  formatUsedPercent,
   getOnboardingProviders,
   getSalesChannelsConfig,
   isDayClosedForReview,
@@ -20,6 +21,7 @@ import {
   providerFieldName,
   readThirdPartyAmount,
   roundToCents,
+  sumOpenDayValues,
 } from '../../../utils/closeDayUtils';
 
 const emptyForm = {
@@ -51,6 +53,33 @@ const varianceBadge = (delta, { higherIsBetter = true } = {}) => {
     : { text: `${formatMoney(delta)} left to spend`, className: 'text-emerald-700 bg-emerald-50' };
 };
 
+const CATEGORY_STYLES = {
+  sales: {
+    card: 'bg-orange-50 border-orange-200',
+    hover: 'hover:border-orange-400',
+    label: 'text-orange-700',
+    action: 'text-orange-600',
+  },
+  cogs: {
+    card: 'bg-sky-50 border-sky-200',
+    hover: 'hover:border-sky-400',
+    label: 'text-sky-700',
+    action: 'text-sky-700',
+  },
+  labor: {
+    card: 'bg-violet-50 border-violet-200',
+    hover: 'hover:border-violet-400',
+    label: 'text-violet-700',
+    action: 'text-violet-700',
+  },
+  profit: {
+    card: 'bg-slate-50 border-slate-200',
+    hover: 'hover:border-slate-400',
+    label: 'text-slate-700',
+    action: 'text-slate-700',
+  },
+};
+
 const GlanceCard = ({
   label,
   value,
@@ -59,15 +88,17 @@ const GlanceCard = ({
   actionLabel,
   onClick,
   interactive = true,
+  category = 'profit',
 }) => {
+  const style = CATEGORY_STYLES[category] || CATEGORY_STYLES.profit;
   const className = [
-    'text-left bg-slate-50 border border-slate-200 rounded-xl p-5 min-h-[190px] flex flex-col gap-2',
-    interactive ? 'hover:border-orange-400 cursor-pointer' : '',
+    `text-left border rounded-xl p-5 min-h-[190px] flex flex-col gap-2 ${style.card}`,
+    interactive ? `${style.hover} cursor-pointer` : '',
   ].join(' ');
 
   const content = (
     <>
-      <span className="text-orange-600 font-extrabold">{label}</span>
+      <span className={`font-extrabold ${style.label}`}>{label}</span>
       <strong className="text-[31px] leading-none text-slate-800">{value}</strong>
       {hint ? <small className="text-slate-500">{hint}</small> : null}
       {badge ? (
@@ -76,7 +107,7 @@ const GlanceCard = ({
         </span>
       ) : null}
       {actionLabel ? (
-        <span className="mt-auto text-sm font-bold text-orange-600">{actionLabel}</span>
+        <span className={`mt-auto text-sm font-bold ${style.action}`}>{actionLabel}</span>
       ) : (
         <span className="mt-auto" />
       )}
@@ -105,23 +136,27 @@ const MetricBox = ({ label, value }) => (
   </div>
 );
 
-const DayGlanceCard = ({ label, value, hint, tone = 'default' }) => {
-  const toneClass = {
-    default: 'bg-slate-50 border-slate-200',
-    good: 'bg-emerald-50 border-emerald-200',
-    alert: 'bg-red-50 border-red-200',
-    emphasis: 'bg-orange-50 border-orange-200',
-  }[tone] || 'bg-slate-50 border-slate-200';
+const DayGlanceCard = ({ label, value, hint, category = 'profit', tone = 'default' }) => {
+  const categoryStyle = CATEGORY_STYLES[category];
+  const toneClass = categoryStyle
+    ? categoryStyle.card
+    : {
+        default: 'bg-slate-50 border-slate-200',
+        good: 'bg-emerald-50 border-emerald-200',
+        alert: 'bg-red-50 border-red-200',
+        emphasis: 'bg-orange-50 border-orange-200',
+      }[tone] || 'bg-slate-50 border-slate-200';
   const valueClass = {
     default: 'text-slate-900',
     good: 'text-emerald-700',
     alert: 'text-red-700',
     emphasis: 'text-orange-600',
   }[tone] || 'text-slate-900';
+  const labelClass = categoryStyle?.label || 'text-slate-500';
 
   return (
     <div className={`rounded-xl border p-4 min-h-[106px] ${toneClass}`}>
-      <div className="text-[11px] font-extrabold tracking-wider uppercase text-slate-500">
+      <div className={`text-[11px] font-extrabold tracking-wider uppercase ${labelClass}`}>
         {label}
       </div>
       <div className={`text-[28px] font-extrabold tracking-tight mt-2 leading-none ${valueClass}`}>
@@ -199,31 +234,39 @@ const CloseDayOverview = ({
   const enteredCount = days.filter((day) => day.entered || day.reviewed).length;
   const closedCount = days.filter((day) => day.reviewed).length;
 
+  const hasDailyEntries = (dashboardData?.daily_entries || []).length > 0;
   const salesBudget = parseAmount(dashboardData?.['Sales Performance']?.sales_budget);
-  const salesActual = parseAmount(dashboardData?.['Sales Performance']?.net_sales_actual);
-  const salesTickets = parseAmount(dashboardData?.['Sales Performance']?.daily_tickets);
+  const salesActual = hasDailyEntries
+    ? sumOpenDayValues(days, (day) => day.sales.net_sales_actual)
+    : parseAmount(dashboardData?.['Sales Performance']?.net_sales_actual);
+  const salesTickets = hasDailyEntries
+    ? sumOpenDayValues(days, (day) => day.sales.daily_tickets)
+    : parseAmount(dashboardData?.['Sales Performance']?.daily_tickets);
   const salesAvg = salesTickets > 0
     ? salesActual / salesTickets
     : parseAmount(dashboardData?.['Sales Performance']?.average_daily_ticket);
   const salesShort = salesBudget - salesActual;
 
   const cogsBudget = parseAmount(dashboardData?.['COGS Performance']?.cogs_budget);
-  const cogsActual = parseAmount(dashboardData?.['COGS Performance']?.cogs_actual);
+  const cogsActual = hasDailyEntries
+    ? sumOpenDayValues(days, (day) => day.cogs.cogs_actual)
+    : parseAmount(dashboardData?.['COGS Performance']?.cogs_actual);
   const cogsLeft = cogsBudget - cogsActual;
   const cogsUsed = budgetUsedPercent(cogsActual, cogsBudget);
 
   const laborBudget = parseAmount(dashboardData?.['Labor Performance']?.budgeted_labor_dollars);
-  const laborActual = parseAmount(dashboardData?.['Labor Performance']?.actual_labor_dollars);
-  const laborHours = parseAmount(dashboardData?.['Labor Performance']?.labor_hours_actual);
+  const laborActual = hasDailyEntries
+    ? sumOpenDayValues(days, (day) => day.labor.actual_labor_dollars)
+    : parseAmount(dashboardData?.['Labor Performance']?.actual_labor_dollars);
+  const laborHoursFromDays = sumOpenDayValues(days, (day) => day.labor.labor_hours_actual);
+  const laborHours = laborHoursFromDays > 0
+    ? laborHoursFromDays
+    : parseAmount(dashboardData?.['Labor Performance']?.labor_hours_actual);
   const laborLeft = laborBudget - laborActual;
   const laborUsed = budgetUsedPercent(laborActual, laborBudget);
   const laborRate = laborHours > 0 ? laborActual / laborHours : 0;
 
-  const profitActualFromApi = parseAmount(
-    dashboardData?.Profit?.profit_after_cogs_labor
-      ?? dashboardData?.['Profit After COGS & Labor']?.profit_after_cogs_labor
-  );
-  const profitActual = profitActualFromApi || (salesActual - cogsActual - laborActual);
+  const profitActual = salesActual - cogsActual - laborActual;
   const profitProjected = salesBudget - cogsBudget - laborBudget;
   const profitDelta = profitProjected - profitActual;
 
@@ -292,13 +335,13 @@ const CloseDayOverview = ({
             ? `${formatMoney(Math.abs(dayCogsLeft))} over budget`
             : `${formatMoney(dayCogsLeft)} left to spend`,
       },
+      hours: dayHours,
+      hourlyRate: dayHours > 0 ? dayLaborActual / dayHours : 0,
       labor: {
         value: formatMoney(dayLaborActual),
         hint: dayLaborBudget > 0
-          ? `Actual labor · ${formatMoney(dayLaborBudget)} budget${dayHours > 0 ? ` · ${formatHours(dayHours)}` : ''}`
-          : dayHours > 0
-            ? `${formatHours(dayHours)} worked`
-            : 'Actual labor for this day',
+          ? `Actual labor · ${formatMoney(dayLaborBudget)} budget`
+          : 'Actual labor for this day',
         tone: dayLaborBudget <= 0
           ? 'default'
           : dayLaborLeft < 0
@@ -520,6 +563,7 @@ const CloseDayOverview = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
           <GlanceCard
             label="Sales"
+            category="sales"
             value={formatMoney(salesActual)}
             hint={`Net sales · ${formatMoney(salesBudget)} budget`}
             badge={salesBadgeDisplay}
@@ -528,6 +572,7 @@ const CloseDayOverview = ({
           />
           <GlanceCard
             label="COGS"
+            category="cogs"
             value={formatMoney(cogsActual)}
             hint={`Actual COGS · ${formatMoney(cogsBudget)} budget`}
             badge={cogsBadgeDisplay}
@@ -536,6 +581,7 @@ const CloseDayOverview = ({
           />
           <GlanceCard
             label="Labor"
+            category="labor"
             value={formatMoney(laborActual)}
             hint={`Actual labor · ${formatMoney(laborBudget)} budget`}
             badge={laborBadgeDisplay}
@@ -544,6 +590,7 @@ const CloseDayOverview = ({
           />
           <GlanceCard
             label="Profit"
+            category="profit"
             value={formatMoney(profitActual)}
             hint={`After COGS & labor · ${formatMoney(profitProjected)} projected`}
             badge={profitBadgeDisplay}
@@ -551,7 +598,7 @@ const CloseDayOverview = ({
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-4">
           <MetricBox
             label="Tickets this week"
             value={salesTickets ? Math.round(salesTickets).toLocaleString('en-US') : '—'}
@@ -560,18 +607,21 @@ const CloseDayOverview = ({
             label="Average ticket"
             value={salesTickets ? formatMoney(salesAvg) : '—'}
           />
+          <MetricBox
+            label="Total hours"
+            value={laborHours > 0 ? formatHours(laborHours) : '—'}
+          />
+          <MetricBox
+            label="Avg hourly rate"
+            value={laborHours > 0 ? `${formatMoney(laborRate)}/hr` : '—'}
+          />
         </div>
 
-        <div className="flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-4 mt-4 text-sm text-slate-500">
-          <span>
-            {enteredCount} of 7 days entered · {closedCount} of 7 days complete
-            {cogsUsed > 0 || laborUsed > 0
-              ? ` · COGS ${cogsUsed}% used · Labor ${laborUsed}% used`
-              : ''}
-          </span>
-          {laborHours > 0 ? (
-            <span>{formatHours(laborHours)} · {formatMoney(laborRate)}/hr</span>
-          ) : null}
+        <div className="border-t border-slate-100 pt-4 mt-4 text-sm text-slate-500">
+          {enteredCount} of 7 days entered · {closedCount} of 7 days complete
+          {cogsUsed > 0 || laborUsed > 0
+            ? ` · COGS ${formatUsedPercent(cogsActual, cogsBudget)} used · Labor ${formatUsedPercent(laborActual, laborBudget)} used`
+            : ''}
         </div>
       </section>
 
@@ -626,41 +676,53 @@ const CloseDayOverview = ({
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
                 <DayGlanceCard
                   label="Sales"
+                  category="sales"
                   value={dayGlance.sales.value}
                   hint={[dayGlance.sales.hint, dayGlance.sales.vs].filter(Boolean).join(' · ')}
                   tone={dayGlance.sales.tone}
                 />
                 <DayGlanceCard
                   label="COGS"
+                  category="cogs"
                   value={dayGlance.cogs.value}
                   hint={[dayGlance.cogs.hint, dayGlance.cogs.vs].filter(Boolean).join(' · ')}
                   tone={dayGlance.cogs.tone}
                 />
                 <DayGlanceCard
                   label="Labor"
+                  category="labor"
                   value={dayGlance.labor.value}
                   hint={[dayGlance.labor.hint, dayGlance.labor.vs].filter(Boolean).join(' · ')}
                   tone={dayGlance.labor.tone}
                 />
                 <DayGlanceCard
                   label="Profit"
+                  category="profit"
                   value={dayGlance.profit.value}
                   hint={[dayGlance.profit.hint, dayGlance.profit.vs].filter(Boolean).join(' · ')}
                   tone={dayGlance.profit.tone}
                 />
               </div>
-              {(dayGlance.sales.tickets > 0) ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-                  <MetricBox
-                    label="Tickets today"
-                    value={Math.round(dayGlance.sales.tickets).toLocaleString('en-US')}
-                  />
-                  <MetricBox
-                    label="Average ticket"
-                    value={formatMoney(dayGlance.sales.avg)}
-                  />
-                </div>
-              ) : null}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-3">
+                <MetricBox
+                  label="Tickets today"
+                  value={dayGlance.sales.tickets > 0
+                    ? Math.round(dayGlance.sales.tickets).toLocaleString('en-US')
+                    : '—'}
+                />
+                <MetricBox
+                  label="Average ticket"
+                  value={dayGlance.sales.tickets > 0 ? formatMoney(dayGlance.sales.avg) : '—'}
+                />
+                <MetricBox
+                  label="Total hours"
+                  value={dayGlance.hours > 0 ? formatHours(dayGlance.hours) : '—'}
+                />
+                <MetricBox
+                  label="Avg hourly rate"
+                  value={dayGlance.hours > 0 ? `${formatMoney(dayGlance.hourlyRate)}/hr` : '—'}
+                />
+              </div>
             </section>
           ) : null}
 

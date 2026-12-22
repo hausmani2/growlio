@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Spin, message } from 'antd';
+import { Alert, Button, InputNumber, Modal, Spin, message } from 'antd';
 import {
   CheckOutlined,
   EditOutlined,
@@ -13,6 +13,7 @@ import {
   LIO_FEATURE,
   applyBudgetPlanRecommendation,
   fetchBudgetPlanRecommendations,
+  saveWeekHourlyRate,
 } from '../../services/growlioIqApi';
 import { formatPlanCurrency } from '../../utils/budgetPlanUtils';
 import lioMascot from '../../assets/pngs/lio-mascot.png';
@@ -28,6 +29,7 @@ const BudgetPlanLioCard = ({
   onApplied,
   onViewWeek,
   canEditTargets = false,
+  currentHourlyRate = 0,
 }) => {
   const navigate = useNavigate();
   const { planLoading, locked, remainingCopy, lockFeature } =
@@ -37,6 +39,9 @@ const BudgetPlanLioCard = ({
   const [payload, setPayload] = useState(null);
   const [applyingId, setApplyingId] = useState(null);
   const [appliedId, setAppliedId] = useState(null);
+  const [laborRateModalOpen, setLaborRateModalOpen] = useState(false);
+  const [laborRateDraft, setLaborRateDraft] = useState(null);
+  const [savingLaborRate, setSavingLaborRate] = useState(false);
   const requestIdRef = useRef(0);
 
   const scopeKey = useMemo(() => {
@@ -109,6 +114,37 @@ const BudgetPlanLioCard = ({
     [endDate, loadRecommendations, onApplied, startDate]
   );
 
+  const handleSaveLaborRate = useCallback(async () => {
+    const rate = Number(laborRateDraft);
+    if (!Number.isFinite(rate) || rate <= 0) {
+      message.error('Enter an average hourly rate greater than 0.');
+      return;
+    }
+    if (!startDate || !endDate) {
+      message.error('Select a week before editing the labor rate.');
+      return;
+    }
+    setSavingLaborRate(true);
+    try {
+      const result = await saveWeekHourlyRate({
+        startDate,
+        endDate,
+        averageHourlyRate: rate.toFixed(2),
+      });
+      message.success(
+        result?.message || "This week's average hourly rate was updated."
+      );
+      setLaborRateModalOpen(false);
+      await onApplied?.(result);
+      await loadRecommendations();
+    } catch (err) {
+      const data = err?.response?.data;
+      message.error(data?.error || err.message || 'Could not update the labor rate');
+    } finally {
+      setSavingLaborRate(false);
+    }
+  }, [endDate, laborRateDraft, loadRecommendations, onApplied, startDate]);
+
   const isDaily = apiScope.type === 'day';
   const headline = payload?.headline;
   const subtitle = payload?.subhead || payload?.subtitle;
@@ -123,14 +159,47 @@ const BudgetPlanLioCard = ({
     return d.isValid() ? d.format('dddd') : 'this day';
   }, [apiScope.date, isDaily]);
 
+  const laborRateModal = (
+    <Modal
+      title="Edit this week's labor rate"
+      open={laborRateModalOpen}
+      onCancel={() => setLaborRateModalOpen(false)}
+      onOk={handleSaveLaborRate}
+      okText="Save week rate"
+      confirmLoading={savingLaborRate}
+      destroyOnClose
+    >
+      <p className="text-sm text-gray-600 mt-0 mb-3">
+        This changes the average hourly rate for the selected week only. Your
+        Setup labor rate stays the same.
+      </p>
+      <label className="block text-sm font-medium text-gray-800 mb-1">
+        Average hourly rate
+      </label>
+      <InputNumber
+        className="w-full"
+        min={0.01}
+        max={9999.99}
+        step={0.01}
+        precision={2}
+        prefix="$"
+        value={laborRateDraft}
+        onChange={setLaborRateDraft}
+      />
+    </Modal>
+  );
+
   if (planLoading) {
     return (
-      <div className="rounded-2xl border border-orange-100 bg-white p-5 shadow-sm">
-        <div className="flex items-center gap-3">
-          <Spin size="small" />
-          <span className="text-sm text-gray-600">Loading LIO…</span>
+      <>
+        <div className="rounded-2xl border border-orange-100 bg-white p-5 shadow-sm">
+          <div className="flex items-center gap-3">
+            <Spin size="small" />
+            <span className="text-sm text-gray-600">Loading LIO…</span>
+          </div>
         </div>
-      </div>
+        {laborRateModal}
+      </>
     );
   }
 
@@ -161,14 +230,12 @@ const BudgetPlanLioCard = ({
               <Button
                 size="small"
                 icon={<EditOutlined />}
-                onClick={() => navigate('/dashboard/food-cost-details')}
-              >
-                Edit Food
-              </Button>
-              <Button
-                size="small"
-                icon={<EditOutlined />}
-                onClick={() => navigate('/dashboard/labor-information')}
+                onClick={() => {
+                  setLaborRateDraft(
+                    Number(currentHourlyRate) > 0 ? Number(currentHourlyRate) : null
+                  );
+                  setLaborRateModalOpen(true);
+                }}
               >
                 Edit Labor
               </Button>
@@ -314,6 +381,7 @@ const BudgetPlanLioCard = ({
           View full week →
         </button>
       ) : null}
+      {laborRateModal}
     </div>
   );
 };

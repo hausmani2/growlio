@@ -86,3 +86,15 @@ export const applyBudgetPlanRecommendation = async ({
   });
   return res.data;
 };
+
+export const saveWeekHourlyRate = async ({ startDate, endDate, averageHourlyRate }) => {
+  const { restaurant_id, location_id } = withIds();
+  const res = await apiPost('/restaurant/week-hourly-rate/', {
+    restaurant_id,
+    location_id,
+    start_date: startDate,
+    end_date: endDate,
+    average_hourly_rate: averageHourlyRate,
+  });
+  return res.data;
+};

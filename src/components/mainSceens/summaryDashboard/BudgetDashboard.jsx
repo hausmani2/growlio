@@ -822,12 +822,6 @@ const BudgetDashboard = ({ dashboardData, loading, error, onAddData, onEditData,
                 <div className="flex items-center gap-2 justify-end flex-wrap">
                   <Button
                     icon={<EditOutlined />}
-                    onClick={() => navigate('/dashboard/food-cost-details')}
-                  >
-                    Edit Food
-                  </Button>
-                  <Button
-                    icon={<EditOutlined />}
                     onClick={() => navigate('/dashboard/labor-information')}
                   >
                     Edit Labor

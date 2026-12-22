@@ -24,7 +24,12 @@ import {
 } from '../../../utils/onboardingUtils';
 import FirstBudgetCreatedModal from '../../onBoarding/FirstBudgetCreatedModal';
 import { weekRangeForKnownStart } from '../../../utils/weekStart';
-import { buildWeekDataForSalesModal } from '../../../utils/budgetPlanUtils';
+import {
+  buildDailyPlanRows,
+  buildWeekDataForSalesModal,
+  extractGoalPercents,
+  planHourlyRateFromRows,
+} from '../../../utils/budgetPlanUtils';
 
 
 
@@ -193,6 +198,12 @@ const SummaryDashboard = () => {
     if (Array.isArray(summary)) return summary;
     return [];
   }, []);
+
+  const planHourlyRate = useMemo(() => {
+    const rows = buildDailyPlanRows(dashboardSummaryData, restaurantGoals);
+    const goals = extractGoalPercents(restaurantGoals);
+    return planHourlyRateFromRows(rows, goals.hourlyRate);
+  }, [dashboardSummaryData, restaurantGoals]);
 
   // Enhanced data validation function with better logging
   const hasValidData = useCallback(() => {
@@ -1131,6 +1142,7 @@ const SummaryDashboard = () => {
                   endDate={calendarDateRange?.[1]?.format('YYYY-MM-DD')}
                   selectedScope={selectedPlanScope}
                   canEditTargets={canCreateBudget}
+                  currentHourlyRate={planHourlyRate}
                   onViewWeek={() => setSelectedPlanScope({ type: 'week' })}
                   onApplied={async () => {
                     if (calendarDateRange && calendarDateRange.length === 2) {
