@@ -66,6 +66,8 @@ const Sidebar = ({ menuItems = [], mobileMenuOpen = false, onMobileMenuToggle })
     '/dashboard/my-organization/connected-locations': 'my-organization-connected',
     '/dashboard/my-organization/shared-food-costing': 'my-organization-shared',
     '/dashboard/square': 'square',
+    '/dashboard/toast': 'toast',
+    '/dashboard/genius': 'genius',
     '/dashboard/pos/orders': 'pos-orders',
     '/dashboard/pos/locations': 'pos-locations',
     '/dashboard/pos/payments': 'pos-payments',

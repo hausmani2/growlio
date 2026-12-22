@@ -10,13 +10,15 @@ import {
 import { useNavigate } from 'react-router-dom';
 import useStore from '../../../store/store';
 import PageHeaderSection from '../../common/PageHeaderSection';
+import {
+  getPosProviderRoute,
+  isGeniusIntegration,
+  isSquareIntegration,
+  isToastIntegration,
+} from '../../../utils/posProviderRouting';
+import { isGeniusMappedForLocation, isToastMappedForLocation } from '../../../utils/posSyncRouting';
 
 const { Text } = Typography;
-
-const isSquareIntegration = (integration) => {
-  const key = String(integration?.slug || integration?.name || '').toLowerCase();
-  return key.includes('square');
-};
 
 const getPlanName = (plan) =>
   String(plan?.key || plan?.name || plan?.display_name || plan?.package_name || '')
@@ -44,6 +46,15 @@ const PosIntegrationsPage = () => {
   const squareStatus = useStore((s) => s.squareStatus);
   const squareLoading = useStore((s) => s.squareLoading);
   const checkSquareStatus = useStore((s) => s.checkSquareStatus);
+  const toastStatus = useStore((s) => s.toastStatus);
+  const toastLoading = useStore((s) => s.toastLoading);
+  const toastConnectionData = useStore((s) => s.toastConnectionData);
+  const checkToastStatus = useStore((s) => s.checkToastStatus);
+  const geniusStatus = useStore((s) => s.geniusStatus);
+  const geniusLoading = useStore((s) => s.geniusLoading);
+  const geniusConnectionData = useStore((s) => s.geniusConnectionData);
+  const checkGeniusStatus = useStore((s) => s.checkGeniusStatus);
+  const selectedLocationId = useStore((s) => s.selectedLocationId);
   const subscriptionDetails = useStore((s) => s.subscriptionDetails);
   const subscriptionDetailsLoading = useStore((s) => s.subscriptionDetailsLoading);
   const fetchCurrentSubscriptionDetails = useStore((s) => s.fetchCurrentSubscriptionDetails);
@@ -53,6 +64,7 @@ const PosIntegrationsPage = () => {
   const [latestPlanName, setLatestPlanName] = React.useState('');
 
   const restaurantId = localStorage.getItem('restaurant_id');
+  const locationId = selectedLocationId || localStorage.getItem('selected_location_id');
 
   useEffect(() => {
     fetchPosIntegrations().catch(() => {
@@ -65,6 +77,8 @@ const PosIntegrationsPage = () => {
 
     if (restaurantId) {
       checkSquareStatus(restaurantId);
+      checkToastStatus?.(restaurantId);
+      checkGeniusStatus?.(restaurantId);
       setIsCheckingPlan(true);
       const subscriptionPromise = fetchCurrentSubscriptionDetails?.(true);
       if (subscriptionPromise?.finally) {
@@ -87,30 +101,45 @@ const PosIntegrationsPage = () => {
     return () => {
       isMounted = false;
     };
-  }, [restaurantId, checkSquareStatus, fetchCurrentSubscriptionDetails]);
+  }, [restaurantId, checkSquareStatus, checkToastStatus, checkGeniusStatus, fetchCurrentSubscriptionDetails]);
 
   const currentPlanName = latestPlanName || getPlanName(subscriptionDetails?.package || currentPackage);
   const canUsePosIntegrations = isPaidPosPlan(currentPlanName);
+  const toastConnected =
+    toastStatus === 'connected' ||
+    isToastMappedForLocation(toastConnectionData, locationId) ||
+    Boolean(toastConnectionData?.connected);
+  const geniusConnected =
+    geniusStatus === 'connected' ||
+    isGeniusMappedForLocation(geniusConnectionData, locationId) ||
+    Boolean(geniusConnectionData?.connected);
 
   const enhancedIntegrations = useMemo(() => {
     const list = Array.isArray(integrations) && integrations.length > 0
       ? integrations
       : [FALLBACK_SQUARE_INTEGRATION];
 
-    return list.map((integration) => ({
-      ...integration,
-      connectionStatus:
-        isSquareIntegration(integration) && squareStatus === 'connected'
-          ? 'connected'
-          : 'not_connected',
-    }));
-  }, [integrations, squareStatus]);
+    return list.map((integration) => {
+      let connectionStatus = 'not_connected';
+      if (isSquareIntegration(integration) && squareStatus === 'connected') {
+        connectionStatus = 'connected';
+      } else if (isToastIntegration(integration) && toastConnected) {
+        connectionStatus = 'connected';
+      } else if (isGeniusIntegration(integration) && geniusConnected) {
+        connectionStatus = 'connected';
+      }
+      return {
+        ...integration,
+        connectionStatus,
+      };
+    });
+  }, [integrations, squareStatus, toastConnected, geniusConnected]);
 
   const connectedCount = enhancedIntegrations.filter(
     (integration) => integration.connectionStatus === 'connected'
   ).length;
 
-  const handleManageIntegration = async () => {
+  const handleManageIntegration = async (record) => {
     let allowed = canUsePosIntegrations;
 
     if (fetchCurrentSubscriptionDetails) {
@@ -130,7 +159,8 @@ const PosIntegrationsPage = () => {
       return;
     }
 
-    navigate('/dashboard/square');
+    const route = getPosProviderRoute(record);
+    if (route) navigate(route);
   };
 
   const columns = [
@@ -165,16 +195,20 @@ const PosIntegrationsPage = () => {
       dataIndex: 'connectionStatus',
       key: 'connectionStatus',
       width: 170,
-      render: (status) =>
-        status === 'connected' ? (
-          <Tag icon={<CheckCircleOutlined />} color="success" className="rounded-full px-3 py-1">
-            Connected
-          </Tag>
-        ) : (
+      render: (status) => {
+        if (status === 'connected') {
+          return (
+            <Tag icon={<CheckCircleOutlined />} color="success" className="rounded-full px-3 py-1">
+              Connected
+            </Tag>
+          );
+        }
+        return (
           <Tag color="default" className="rounded-full px-3 py-1">
             Not Connected
           </Tag>
-        ),
+        );
+      },
     },
     {
       title: 'Action',
@@ -187,7 +221,7 @@ const PosIntegrationsPage = () => {
           <Button
             type={isConnected ? 'default' : 'primary'}
             icon={isConnected ? <RightOutlined /> : <LinkOutlined />}
-            onClick={handleManageIntegration}
+            onClick={() => handleManageIntegration(record)}
             loading={isCheckingPlan || subscriptionDetailsLoading}
             className={
               isConnected
@@ -264,7 +298,7 @@ const PosIntegrationsPage = () => {
             columns={columns}
             dataSource={enhancedIntegrations}
             pagination={false}
-            loading={squareLoading && !loading}
+            loading={(squareLoading || toastLoading || geniusLoading) && !loading}
             scroll={{ x: 760 }}
             locale={{ emptyText: 'No POS integrations found' }}
           />

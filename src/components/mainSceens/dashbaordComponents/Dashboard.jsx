@@ -26,6 +26,7 @@ import { maybeWarnPreviousWeekIncomplete, NAVIGATE_TO_CLOSE_OUT_WEEK_EVENT } fro
 import { setDayjsWeekStart } from '../../../utils/weekStart';
 import CloseDayOverview from './CloseDayOverview';
 import { OPEN_SALES_MODAL_EVENT } from '../../../utils/salesEnteredGate';
+import { isGeniusMappedForLocation, isToastMappedForLocation } from '../../../utils/posSyncRouting';
 
 const { Title } = Typography;
 const { Option } = Select;
@@ -38,6 +39,10 @@ const Dashboard = () => {
     ensureRestaurantId,
     squareStatus,
     squareConnectionData,
+    toastConnectionData,
+    checkToastStatus,
+    geniusConnectionData,
+    checkGeniusStatus,
     // Date selection from store
     selectedYear,
     selectedMonth,
@@ -79,6 +84,10 @@ const Dashboard = () => {
   // Dashboard data state
   const [dashboardData, setDashboardData] = useState(null);
   const isSquareConnected = squareStatus === 'connected' || squareConnectionData?.connected === true;
+  const locationIdForPos = selectedLocationId || localStorage.getItem('selected_location_id');
+  const isToastMapped = isToastMappedForLocation(toastConnectionData, locationIdForPos);
+  const isGeniusMapped = isGeniusMappedForLocation(geniusConnectionData, locationIdForPos);
+  const isPosConnected = isSquareConnected || isToastMapped || isGeniusMapped;
 
   // Restaurant goals functionality
   const { getRestaurentGoal, restaurantGoals, restaurantGoalsLoading, restaurantGoalsError } = useStore();
@@ -287,6 +296,14 @@ const Dashboard = () => {
     }
   }, [storeDashboardData]);
 
+  useEffect(() => {
+    const restaurantId = localStorage.getItem('restaurant_id');
+    if (restaurantId) {
+      checkToastStatus?.(restaurantId);
+      checkGeniusStatus?.(restaurantId);
+    }
+  }, [checkToastStatus, checkGeniusStatus, selectedLocationId]);
+
   // Let guidance system know Sales/Labor/COGS tables are mounted (data-guidance anchors exist)
   const hadTablesForGuidanceRef = useRef(false);
   useEffect(() => {
@@ -363,13 +380,13 @@ const Dashboard = () => {
       message.error('Restaurant ID not found. Please complete onboarding first.');
       return;
     }
-    if (!isSquareConnected) {
+    if (!isPosConnected) {
       message.warning('Connect your POS Integration account to sync data.');
       return;
     }
 
     setIsPosImportModalOpen(true);
-  }, [checkingLaborRates, ensureRestaurantId, isPosSyncing, isSquareConnected]);
+  }, [checkingLaborRates, ensureRestaurantId, isPosConnected, isPosSyncing]);
 
   const handlePosImportConfirm = useCallback(async ({ dates, weekStart, startDate, endDate, skipExisting = true }) => {
     if (!dates?.length) {
@@ -388,20 +405,27 @@ const Dashboard = () => {
     pendingPosImportRef.current = { dates, weekStart, skipExisting };
     setIsPosImportModalOpen(false);
 
+    const startToastOrSquareSync = () =>
+      handleSquareSyncNow({
+        startDate: rangeStart,
+        endDate: rangeEnd,
+        dates,
+        skipExisting,
+        weekStart,
+      });
+
+    if ((isToastMapped || isGeniusMapped) && !isSquareConnected) {
+      await startToastOrSquareSync();
+      return;
+    }
+
     await runWithLaborRateCheck({
       restaurantId,
       startDate: rangeStart,
       endDate: rangeEnd,
-      onProceed: () =>
-        handleSquareSyncNow({
-          startDate: rangeStart,
-          endDate: rangeEnd,
-          dates,
-          skipExisting,
-          weekStart,
-        }),
+      onProceed: startToastOrSquareSync,
     });
-  }, [ensureRestaurantId, handleSquareSyncNow, runWithLaborRateCheck]);
+  }, [ensureRestaurantId, handleSquareSyncNow, isGeniusMapped, isSquareConnected, isToastMapped, runWithLaborRateCheck]);
 
   // Used in the "Last 3 Weeks" modal copy (previous 3 weeks relative to the selected week)
   const { weekStartDate: selectedWeekStartDate } = getDateSelection();
@@ -969,8 +993,12 @@ const Dashboard = () => {
                   <label htmlFor="sync-square-data" className="text-sm font-medium text-gray-700 mb-1">Sync Data</label>
                   <Tooltip
                   title={
-                    isSquareConnected
-                      ? 'Import This Week, specific days, or previous weeks from Square without overwriting existing data.'
+                    isPosConnected
+                      ? isGeniusMapped && !isSquareConnected && !isToastMapped
+                        ? 'Import This Week, specific days, or previous weeks from Genius without overwriting existing data.'
+                        : isToastMapped && !isSquareConnected
+                          ? 'Import This Week, specific days, or previous weeks from Toast without overwriting existing data.'
+                          : 'Import This Week, specific days, or previous weeks from Square without overwriting existing data.'
                       : 'Connect your POS Integration account to sync data.'
                   }
                 >
@@ -981,13 +1009,13 @@ const Dashboard = () => {
                       data-testid="sync-pos-button"
                       onClick={handleSyncPosClick}
                       loading={isPosSyncing || checkingLaborRates}
-                      disabled={!isSquareConnected || isPosSyncing || checkingLaborRates}
+                      disabled={!isPosConnected || isPosSyncing || checkingLaborRates}
                       className="border-gray-200 bg-white text-gray-700 hover:!border-gray-300 hover:!bg-gray-50 hover:!text-gray-900"
                     >
                       <span className="inline-flex items-center gap-2">
                         <span
                           className={`inline-block h-2 w-2 rounded-full ${
-                            isSquareConnected ? 'bg-green-500' : 'bg-red-500'
+                            isPosConnected ? 'bg-green-500' : 'bg-red-500'
                           }`}
                         />
                         <span>Sync POS Data</span>
@@ -1103,7 +1131,7 @@ const Dashboard = () => {
                     selectedDate={getDateSelection().weekStartDate}
                     refreshDashboardData={refreshDashboardData}
                     onOpenSection={setCloseDayPane}
-                    isSquareConnected={isSquareConnected}
+                    isSquareConnected={isPosConnected}
                   />
                 </div>
                 <div hidden={closeDayPane !== 'sales'}>

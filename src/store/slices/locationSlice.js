@@ -179,6 +179,22 @@ const createLocationSlice = (set, get) => ({
           get().checkSquareStatus?.(restaurantId).catch(() => {});
         }
       }
+
+      if (path.includes('/dashboard/toast') || path.includes('/dashboard/pos')) {
+        const restaurantId =
+          localStorage.getItem('restaurant_id') || get().restaurantId;
+        if (restaurantId) {
+          get().checkToastStatus?.(restaurantId).catch(() => {});
+        }
+      }
+
+      if (path.includes('/dashboard/genius') || path.includes('/dashboard/pos')) {
+        const restaurantId =
+          localStorage.getItem('restaurant_id') || get().restaurantId;
+        if (restaurantId) {
+          get().checkGeniusStatus?.(restaurantId).catch(() => {});
+        }
+      }
     } catch (error) {
       console.warn('[location] refreshCurrentPage failed:', path, error);
     }

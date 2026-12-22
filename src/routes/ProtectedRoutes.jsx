@@ -951,7 +951,10 @@ const ProtectedRoutes = () => {
 
   // Fetch current subscription details when needed for plan-gated routes
   useEffect(() => {
-    const needsSubscriptionForThisRoute = location.pathname === '/dashboard/square';
+    const needsSubscriptionForThisRoute =
+      location.pathname === '/dashboard/square' ||
+      location.pathname === '/dashboard/toast' ||
+      location.pathname === '/dashboard/genius';
     if (!needsSubscriptionForThisRoute) return;
     if (subscriptionDetails) return;
     if (!fetchCurrentSubscriptionDetails) return;
@@ -985,7 +988,11 @@ const ProtectedRoutes = () => {
     (!onSalesEntryPath && salesInformationLoading && !salesInformationData) || 
     (restaurantCheckLoading && !hasRestaurantData && !hasCachedRestaurantData) || 
     (isCheckingSimulationForDashboard && isDashboardPathCheck && !hasRestaurantData) ||
-    (isCheckingSubscription && location.pathname === '/dashboard/square' && !subscriptionDetails)
+    (isCheckingSubscription &&
+      (location.pathname === '/dashboard/square' ||
+        location.pathname === '/dashboard/toast' ||
+        location.pathname === '/dashboard/genius') &&
+      !subscriptionDetails)
   );
   
   if (shouldShowLoading) {

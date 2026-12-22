@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { message } from 'antd';
 import {
   CheckCircleFilled,
   ClockCircleOutlined,
@@ -180,8 +179,9 @@ const ToastLogo = () => (
 );
 
 const POS_PROVIDERS = [
-  { id: 'square', available: true, label: 'Square' },
-  { id: 'toast', available: false, label: 'Toast' },
+  { id: 'square', available: true, pending: false, label: 'Square' },
+  { id: 'toast', available: true, pending: false, label: 'Toast' },
+  { id: 'genius', available: true, pending: false, label: 'Genius' },
 ];
 
 const PosOption = ({ selected, onSelect, brand = 'square', connected = false, children }) => {
@@ -231,11 +231,17 @@ const OnboardingConnectPosPage = () => {
   const currentPackage = useStore((state) => state.currentPackage);
   const squareStatus = useStore((state) => state.squareStatus);
   const checkSquareStatus = useStore((state) => state.checkSquareStatus);
+  const toastStatus = useStore((state) => state.toastStatus);
+  const checkToastStatus = useStore((state) => state.checkToastStatus);
+  const geniusStatus = useStore((state) => state.geniusStatus);
+  const checkGeniusStatus = useStore((state) => state.checkGeniusStatus);
   const restaurantId = localStorage.getItem('restaurant_id');
   const markedSetupSeenRef = useRef(false);
   const [selectedPos, setSelectedPos] = useState('square');
   const selectedProvider = POS_PROVIDERS.find((pos) => pos.id === selectedPos) || POS_PROVIDERS[0];
   const isSquareConnected = squareStatus === 'connected';
+  const isToastConnected = toastStatus === 'connected';
+  const isGeniusConnected = geniusStatus === 'connected';
 
   const storedReturn = readConnectPosReturn();
   const from = searchParams.get('from') || storedReturn.from || 'budget';
@@ -252,8 +258,12 @@ const OnboardingConnectPosPage = () => {
   }, [fetchCurrentSubscriptionDetails]);
 
   useEffect(() => {
-    if (restaurantId) checkSquareStatus?.(restaurantId);
-  }, [restaurantId, checkSquareStatus]);
+    if (restaurantId) {
+      checkSquareStatus?.(restaurantId);
+      checkToastStatus?.(restaurantId);
+      checkGeniusStatus?.(restaurantId);
+    }
+  }, [restaurantId, checkSquareStatus, checkToastStatus, checkGeniusStatus]);
 
   useEffect(() => {
     persistConnectPosReturn({ next, from });
@@ -360,22 +370,26 @@ const OnboardingConnectPosPage = () => {
                     selected={selectedPos === 'toast'}
                     onSelect={() => setSelectedPos('toast')}
                     brand="toast"
+                    connected={isToastConnected}
                   >
                     <span className={selectedPos === 'toast' ? '' : 'opacity-60'}>
                       <ToastLogo />
                     </span>
                   </PosOption>
-                  <div className="flex flex-1 items-center justify-center px-3 py-2 text-center">
-                    <p className="text-[13px] leading-snug text-slate-400">
-                      More POS integrations
-                      <br />
-                      coming soon.
-                    </p>
-                  </div>
+                  <PosOption
+                    selected={selectedPos === 'genius'}
+                    onSelect={() => setSelectedPos('genius')}
+                    brand="square"
+                    connected={isGeniusConnected}
+                  >
+                    <span className={`font-bold ${selectedPos === 'genius' ? 'text-[#0f172a]' : 'opacity-60'}`}>
+                      Genius
+                    </span>
+                  </PosOption>
                 </div>
 
                 <div className="mt-5">
-                  {selectedProvider.available ? (
+                  {selectedProvider.id === 'square' ? (
                     <OnboardingPosImport
                       restaurantId={restaurantId}
                       planLocked={false}
@@ -389,27 +403,37 @@ const OnboardingConnectPosPage = () => {
                       successMessage="Last 4 weeks imported from Square. Opening your budget."
                       onFinished={handleImportFinished}
                     />
+                  ) : selectedProvider.id === 'toast' ? (
+                    <button
+                      type="button"
+                      onClick={() => navigate('/dashboard/toast')}
+                      className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#FF6900] text-base font-semibold text-white hover:bg-[#ea580c]"
+                    >
+                      {isToastConnected ? 'Manage Toast POS' : 'Connect Toast POS'}
+                    </button>
                   ) : (
                     <button
                       type="button"
-                      onClick={() =>
-                        message.info(
-                          `${selectedProvider.label} POS is coming soon. Square is available now.`
-                        )
-                      }
-                      className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#2563eb] text-base font-semibold text-white hover:bg-[#1d4ed8]"
+                      onClick={() => navigate('/dashboard/genius')}
+                      className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#0f172a] text-base font-semibold text-white hover:bg-slate-800"
                     >
-                      Connect POS / Sync Now
+                      {isGeniusConnected ? 'Manage Genius POS' : 'Connect Genius POS'}
                     </button>
                   )}
                 </div>
 
                 <p className="mt-3 text-center text-[14px] text-slate-500 leading-relaxed">
-                  {!selectedProvider.available
-                    ? `${selectedProvider.label} integration is coming soon. Select Square to connect and import now.`
-                    : isSquareConnected
-                      ? 'Square is already connected. Sync now to import your last 4 weeks of sales and labor.'
-                      : 'LIO will import your last 4 weeks of sales and labor by day, then create your first budget.'}
+                  {selectedProvider.id === 'genius'
+                    ? isGeniusConnected
+                      ? 'Genius is connected. Sales and labor sync from the Genius page or Close Out.'
+                      : 'Enter the Genius Client ID and Client Secret. Growlio tests them, then imports sales and labor.'
+                    : selectedProvider.id === 'toast'
+                      ? isToastConnected
+                        ? 'Toast is connected. Map locations and sync from the Toast page or Close Out after mapping.'
+                        : 'Connect Toast with Standard API credentials, then map each Toast location.'
+                      : isSquareConnected
+                        ? 'Square is already connected. Sync now to import your last 4 weeks of sales and labor.'
+                        : 'LIO will import your last 4 weeks of sales and labor by day, then create your first budget.'}
                 </p>
 
                 <div className="mt-2 flex items-center gap-4">

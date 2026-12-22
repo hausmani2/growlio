@@ -66,6 +66,8 @@ import PosLocations from './components/mainSceens/posDetails/PosLocations';
 import PosPayments from './components/mainSceens/posDetails/PosPayments';
 import PosTimecards from './components/mainSceens/posDetails/PosTimecards';
 import PosIntegrationsPage from './components/mainSceens/posIntegrations/PosIntegrationsPage';
+import ToastConnectWizard from './components/pos/ToastConnectWizard';
+import GeniusConnectWizard from './components/pos/GeniusConnectWizard';
 import SuperAdminPosIntegrations from './components/superadmin/components/SuperAdminPosIntegrations';
 import FoodCostingPage from './components/mainSceens/foodCosting/FoodCostingPage';
 import DeliveryIntelligencePage from './components/mainSceens/foodCosting/DeliveryIntelligencePage';
@@ -347,6 +349,8 @@ function App() {
           <Route path="/dashboard/faq" element={<Wrapper showSidebar={true} children={<FaqWrapper />} />} />
           <Route path="/dashboard/chat" element={<Wrapper showSidebar={true} children={<ChatPage />} className="!p-0 !h-full relative" />} />
           <Route path="/dashboard/square" element={<Wrapper showSidebar={true} children={<SquareIntegration />} />} />
+          <Route path="/dashboard/toast" element={<Wrapper showSidebar={true} children={<ToastConnectWizard />} />} />
+          <Route path="/dashboard/genius" element={<Wrapper showSidebar={true} children={<GeniusConnectWizard />} />} />
           <Route path="/dashboard/pos/orders" element={<Wrapper showSidebar={true} children={<PosOrders />} />} />
           <Route path="/dashboard/pos/locations" element={<Wrapper showSidebar={true} children={<PosLocations />} />} />
           <Route path="/dashboard/pos/payments" element={<Wrapper showSidebar={true} children={<PosPayments />} />} />

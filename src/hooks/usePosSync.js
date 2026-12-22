@@ -12,6 +12,9 @@ import {
   triggerPosSync,
 } from '../services/posApi';
 import { createPosSyncWebSocket } from '../services/websocket';
+import { triggerToastSync } from '../services/toastPosApi';
+import { triggerGeniusSync } from '../services/geniusPosApi';
+import { shouldUseGeniusSync, shouldUseToastSync } from '../utils/posSyncRouting';
 import {
   getSquareAuthErrorMessage,
   promptSquareReconnect,
@@ -314,6 +317,97 @@ export const usePosSync = ({
       startDate,
       endDate: endDate || startDate,
     };
+
+    const locationId =
+      localStorage.getItem('selected_location_id') ||
+      localStorage.getItem('location_id');
+    let toastConnectionData = useStore.getState().toastConnectionData;
+    try {
+      toastConnectionData =
+        (await useStore.getState().checkToastStatus?.(restaurantId)) ||
+        toastConnectionData;
+    } catch (_) {
+      // Keep Square as the default path if Toast status cannot be read.
+    }
+    const useToastSync = shouldUseToastSync({
+      squareStatus: useStore.getState().squareStatus,
+      squareConnectionData: useStore.getState().squareConnectionData,
+      toastConnectionData,
+      locationId,
+    });
+
+    let geniusConnectionData = useStore.getState().geniusConnectionData;
+    try {
+      geniusConnectionData =
+        (await useStore.getState().checkGeniusStatus?.(restaurantId)) ||
+        geniusConnectionData;
+    } catch (_) {
+      // Keep Square/Toast as the default path if Genius status cannot be read.
+    }
+    const useGeniusSync = shouldUseGeniusSync({
+      squareStatus: useStore.getState().squareStatus,
+      squareConnectionData: useStore.getState().squareConnectionData,
+      toastConnectionData,
+      geniusConnectionData,
+      locationId,
+    });
+
+    if (useToastSync || useGeniusSync) {
+      try {
+        const posResult = useToastSync
+          ? await triggerToastSync(restaurantId, {
+              startDate,
+              endDate,
+              locationId,
+            })
+          : await triggerGeniusSync(restaurantId, {
+              startDate,
+              endDate,
+              locationId,
+            });
+        if (!posResult?.success) {
+          throw new Error(
+            posResult?.last_error ||
+              (useToastSync ? 'Toast sync failed.' : 'Genius sync failed.')
+          );
+        }
+        completionHandledRef.current = true;
+        markCompleted();
+        let freshDashboardData = null;
+        try {
+          freshDashboardData = await useStore.getState().fetchDashboardData?.(normalizedWeekStart);
+        } catch (_) {
+          // Fall through to React Query fetch below
+        }
+        if (!freshDashboardData) {
+          freshDashboardData = await queryClient.fetchQuery({
+            queryKey: posQueryKeys.dashboard(restaurantId, normalizedWeekStart),
+            queryFn: () => getDashboardData({ restaurantId, weekStart: normalizedWeekStart }),
+            staleTime: 0,
+          });
+        }
+        dashboardCallbackRef.current?.(freshDashboardData);
+        syncCompletedCallbackRef.current?.({ hadData: true, weekStart: normalizedWeekStart });
+        queryClient.invalidateQueries({
+          queryKey: ['dashboard', String(restaurantId)],
+        });
+        message.success('POS data synced successfully');
+        return { success: true };
+      } catch (error) {
+        const errorMessage =
+          error?.response?.data?.message ||
+          error?.message ||
+          'Failed to start POS sync.';
+        setSyncError(errorMessage);
+        message.error(errorMessage);
+        return { success: false, error: errorMessage };
+      } finally {
+        window.setTimeout(() => {
+          resetSyncState();
+        }, 0);
+      }
+    }
+
     startRealtimeListeners(restaurantId, normalizedWeekStart);
 
     try {
@@ -372,6 +466,8 @@ export const usePosSync = ({
     getSyncDateRange,
     getWeekStart,
     isSyncing,
+    markCompleted,
+    queryClient,
     resetSyncState,
     setActiveRestaurantId,
     setStatus,

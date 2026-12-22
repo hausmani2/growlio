@@ -176,6 +176,10 @@ const Wrapper = ({ showSidebar = false, children, className }) => {
   const checkSquareStatus = useStore((state) => state.checkSquareStatus);
   const squareStatus = useStore((state) => state.squareStatus);
   const squareConnectionData = useStore((state) => state.squareConnectionData);
+  const checkToastStatus = useStore((state) => state.checkToastStatus);
+  const toastConnectionData = useStore((state) => state.toastConnectionData);
+  const checkGeniusStatus = useStore((state) => state.checkGeniusStatus);
+  const geniusConnectionData = useStore((state) => state.geniusConnectionData);
   const lastSquareStatusRestaurantIdRef = useRef(null);
 
   const handleSquarePosClick = async () => {
@@ -197,13 +201,16 @@ const Wrapper = ({ showSidebar = false, children, className }) => {
     lastSquareStatusRestaurantIdRef.current = restaurantId;
 
     checkSquareStatus(restaurantId);
-  }, [showSidebar, checkSquareStatus]);
+    checkToastStatus?.(restaurantId);
+    checkGeniusStatus?.(restaurantId);
+  }, [showSidebar, checkSquareStatus, checkToastStatus, checkGeniusStatus]);
 
   const isPosConnected = useMemo(() => {
     if (squareStatus === 'connected') return true;
     const connectedFlag = squareConnectionData?.connected;
-    return connectedFlag === true;
-  }, [squareStatus, squareConnectionData]);
+    if (connectedFlag === true) return true;
+    return Boolean(toastConnectionData?.connected || geniusConnectionData?.connected);
+  }, [squareStatus, squareConnectionData, toastConnectionData, geniusConnectionData]);
   
   // Get onboarding status for Training menu gating and user mode determination
   const { 
