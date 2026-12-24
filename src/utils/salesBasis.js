@@ -15,6 +15,46 @@ export function isSalesReview(sales) {
   return basisOf(sales) === 'needs_review';
 }
 
+function amountOf(value) {
+  const amount = parseFloat(value);
+  return Number.isFinite(amount) ? amount : 0;
+}
+
+export function channelSalesTotal(day, channelsConfig = {}, providers = []) {
+  if (!day) return 0;
+  let total = 0;
+  if (channelsConfig.in_store) {
+    total += amountOf(day.actualSalesInStore ?? day.actual_sales_in_store);
+  }
+  if (channelsConfig.from_app) {
+    total += amountOf(day.actualSalesAppOnline ?? day.actual_sales_app_online);
+  }
+  if (channelsConfig.online) {
+    total += amountOf(day.actualSalesOnline ?? day.actual_sales_online);
+  }
+  (providers || []).forEach((provider) => {
+    const name = provider?.provider_name || provider?.name || '';
+    const providerKey = `actualSales${String(name).replace(/\s+/g, '')}`;
+    total += amountOf(day[providerKey]);
+  });
+  const thirdParty = day.third_party_sales || day.thirdPartySales;
+  if (thirdParty && typeof thirdParty === 'object') {
+    Object.values(thirdParty).forEach((value) => {
+      total += amountOf(value);
+    });
+  }
+  return total;
+}
+
+export function closeOutDayNetSales(day, channelsConfig = {}, providers = []) {
+  const channels = channelSalesTotal(day, channelsConfig, providers);
+  if (Math.abs(channels) > 0.009) return channels;
+  const stored = day?.netSalesActual ?? day?.net_sales_actual ?? day?.reported_sales;
+  if (stored === null || stored === undefined || stored === '') return 0;
+  const amount = parseFloat(stored);
+  return Number.isFinite(amount) ? amount : 0;
+}
+
 export function reportedSalesAmount(sales) {
   if (!sales || isSalesReview(sales)) return null;
   if (sales.reported_sales === null) return null;
@@ -71,7 +111,9 @@ export function salesBasisNote(days) {
     };
   }
   const unclassifiedWithSales = rows.some((day) => !basisOf(day) && dayHasChannelSales(day));
-  const verified = rows.some((day) => basisOf(day) === 'net' || basisOf(day) === 'manual');
+  const verified = rows.some((day) => (
+    basisOf(day) === 'net' || basisOf(day) === 'manual' || basisOf(day) === 'net_only'
+  ));
   if (unclassifiedWithSales || !verified) {
     return {
       tone: 'text-red-600',

@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   daySalesBreakdownParts,
   isSalesReview,
+  closeOutDayNetSales,
   reportedSalesAmount,
   salesBasisNote,
 } from './salesBasis.js';
@@ -61,6 +62,36 @@ describe('sales basis notes', () => {
     assert.equal(
       reportedSalesAmount({ reported_sales: '4370.97', sales_basis: 'estimated_legacy' }),
       4370.97
+    );
+  });
+
+  it('Close Out uses stored net sales when a POS has no channel split', () => {
+    assert.equal(
+      closeOutDayNetSales(
+        {
+          netSalesActual: '1803.88',
+          actualSalesInStore: 0,
+          actualSalesAppOnline: 0,
+          actualSalesOnline: 0,
+        },
+        { in_store: true, from_app: true, online: true }
+      ),
+      1803.88
+    );
+  });
+
+  it('Close Out still sums Square channel sales when they are present', () => {
+    assert.equal(
+      closeOutDayNetSales(
+        {
+          netSalesActual: '999.00',
+          actualSalesInStore: '40.00',
+          actualSalesAppOnline: '10.00',
+          actualSalesOnline: '5.00',
+        },
+        { in_store: true, from_app: true, online: true }
+      ),
+      55
     );
   });
 });

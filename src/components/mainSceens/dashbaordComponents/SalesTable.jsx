@@ -33,7 +33,7 @@ import {
 } from '../../../utils/dayCloseGuard';
 import { getNextIncompleteSetupRoute } from '../../../utils/onboardingUtils';
 import { roundToCents, sanitizeDecimalInput } from '../../../utils/formatUtils';
-import { daySalesBreakdownParts, salesBasisNote } from '../../../utils/salesBasis';
+import { closeOutDayNetSales, daySalesBreakdownParts, salesBasisNote } from '../../../utils/salesBasis';
 import PerformanceSectionHeader, { EditActualButton } from './PerformanceSectionHeader';
 import { formatMoney, parseAmount } from '../../../utils/closeDayUtils';
 const { Title, Text } = Typography;
@@ -45,7 +45,7 @@ function moneyLabel(value) {
 }
 
 function salesBreakdownNote(days) {
-  const rows = (days || []).filter((day) => day && (day.salesBasis === 'net' || day.salesBasis === 'manual'));
+  const rows = (days || []).filter((day) => day && (day.salesBasis === 'net' || day.salesBasis === 'manual' || day.salesBasis === 'net_only'));
   const parts = [];
   const sum = (key) => rows.reduce((total, day) => total + (parseFloat(day[key]) || 0), 0);
   const tax = sum('salesTax');
@@ -123,14 +123,7 @@ function isDayClosedForWtd(record) {
 
 function getDayNetActualSalesForWtd(record, providersList) {
   if (!record) return 0;
-  let net = parseFloat(record.actualSalesInStore) || 0;
-  net += parseFloat(record.actualSalesAppOnline) || 0;
-  net += parseFloat(record.actualSalesOnline) || 0;
-  (providersList || []).forEach((provider) => {
-    const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-    net += parseFloat(record[providerKey]) || 0;
-  });
-  return net;
+  return closeOutDayNetSales(record, { in_store: true, from_app: true, online: true }, providersList);
 }
 
 /**
@@ -762,7 +755,8 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
           actualSalesOnline === 0 &&
           dailyTickets === 0 &&
           averageDailyTicket === 0 &&
-          allProviderFieldsZero;
+          allProviderFieldsZero &&
+          (parseFloat(day.netSalesActual) || 0) === 0;
       });
     });
   };
@@ -964,15 +958,13 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
               }, {})
             };
 
-            // Calculate net sales actual including dynamic providers
-            const baseSales = (parseFloat(day.actualSalesInStore) || 0) +
-              (parseFloat(day.actualSalesAppOnline) || 0) +
-              (parseFloat(day.actualSalesOnline) || 0);
-            const providerSales = providerList.reduce((sum, provider) => {
-              const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-              return sum + (parseFloat(day[providerKey]) || 0);
-            }, 0);
-            dailyData.net_sales_actual = roundToCents(baseSales + providerSales);
+            dailyData.net_sales_actual = roundToCents(
+              closeOutDayNetSales(
+                day,
+                { in_store: true, from_app: true, online: true },
+                providerList
+              )
+            );
 
             return dailyData;
           })
@@ -1070,6 +1062,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         actualVsBudgetSales: entry['Sales Performance']?.actual_vs_budget_sales || 0,
         dailyTickets: ensureWholeNumberTickets(entry['Sales Performance']?.daily_tickets),
         averageDailyTicket: entry['Sales Performance']?.average_daily_ticket || 0,
+        netSalesActual: entry['Sales Performance']?.net_sales_actual || 0,
         salesBasis: entry['Sales Performance']?.sales_basis || '',
         manualOverride: Boolean(entry['Sales Performance']?.manual_override),
         salesTax: entry['Sales Performance']?.sales_tax,
@@ -1130,6 +1123,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
           actualVsBudgetSales: 0,
           dailyTickets: 0,
           averageDailyTicket: 0,
+          netSalesActual: 0,
           day_closed: Boolean(existingEntry?.day_closed),
           restaurant_open: (() => {
             // If we have existing data, use it and convert if needed
@@ -1209,13 +1203,10 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         }, {})
       });
 
-      // Calculate net sales actual total (including dynamic providers)
-      const allSalesFields = ['actualSalesInStore', 'actualSalesAppOnline', 'actualSalesOnline'];
-      providerList.forEach(provider => {
-        const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-        allSalesFields.push(providerKey);
-      });
-      calculatedTotals.netSalesActual = allSalesFields.reduce((sum, field) => sum + calculatedTotals[field], 0);
+      calculatedTotals.netSalesActual = dailyData.reduce(
+        (sum, record) => sum + closeOutDayNetSales(record, salesChannelsConfig, providerList),
+        0
+      );
 
       // Calculate average daily ticket
       calculatedTotals.averageDailyTicket = calculatedTotals.dailyTickets > 0
@@ -1650,15 +1641,13 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
               }, {})
             };
 
-            // Calculate net sales actual including dynamic providers
-            const baseSales = (parseFloat(day.actualSalesInStore) || 0) +
-              (parseFloat(day.actualSalesAppOnline) || 0) +
-              (parseFloat(day.actualSalesOnline) || 0);
-            const providerSales = providerList.reduce((sum, provider) => {
-              const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-              return sum + (parseFloat(day[providerKey]) || 0);
-            }, 0);
-            dailyData.net_sales_actual = roundToCents(baseSales + providerSales);
+            dailyData.net_sales_actual = roundToCents(
+              closeOutDayNetSales(
+                day,
+                { in_store: true, from_app: true, online: true },
+                providerList
+              )
+            );
 
             return dailyData;
           })
@@ -2022,13 +2011,10 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         }, {})
       });
 
-      // Calculate net sales actual total (including dynamic providers)
-      const allSalesFields = ['actualSalesInStore', 'actualSalesAppOnline', 'actualSalesOnline'];
-      providerList.forEach(provider => {
-        const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-        allSalesFields.push(providerKey);
-      });
-      totals.netSalesActual = allSalesFields.reduce((sum, field) => sum + totals[field], 0);
+      totals.netSalesActual = dailyData.reduce(
+        (sum, record) => sum + closeOutDayNetSales(record, salesChannelsConfig, providerList),
+        0
+      );
 
       // Calculate average daily ticket
       totals.averageDailyTicket = totals.dailyTickets > 0
@@ -2390,7 +2376,10 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                   const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
                   allSalesFields.push(providerKey);
                 });
-                const netSalesActualTotal = allSalesFields.reduce((sum, field) => sum + totals[field], 0);
+                const netSalesActualTotal = pageData.reduce(
+                  (sum, record) => sum + closeOutDayNetSales(record, salesChannelsConfig, providerList),
+                  0
+                );
                 const netUnderBudget =
                   totals.budgetedSales > 0 &&
                   netSalesActualTotal + 0.009 < totals.budgetedSales;
@@ -2554,27 +2543,11 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                   key: 'netSalesActual',
                   width: 180,
                   render: (value, record) => {
-                    // Calculate the sum of actual sales for this day (including dynamic providers)
-                    // Only include enabled sales channels
-                    let calculatedNetSales = 0;
-                    
-                    if (salesChannelsConfig.in_store) {
-                      calculatedNetSales += parseFloat(record.actualSalesInStore) || 0;
-                    }
-                    if (salesChannelsConfig.from_app) {
-                      calculatedNetSales += parseFloat(record.actualSalesAppOnline) || 0;
-                    }
-                    if (salesChannelsConfig.online) {
-                      calculatedNetSales += parseFloat(record.actualSalesOnline) || 0;
-                    }
-
-                    // Add dynamic provider sales
-                    const providerSales = providerList.reduce((sum, provider) => {
-                      const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-                      return sum + (parseFloat(record[providerKey]) || 0);
-                    }, 0);
-
-                    calculatedNetSales += providerSales;
+                    const calculatedNetSales = closeOutDayNetSales(
+                      record,
+                      salesChannelsConfig,
+                      providerList
+                    );
 
                     return (
                       <NetSalesActualCell
@@ -2745,24 +2718,11 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                   render: (value, record) => {
                     const budgetedSales = parseFloat(record.budgetedSales) || 0;
 
-                    // Only include enabled sales channels
-                    let netSales = 0;
-                    if (salesChannelsConfig.in_store) {
-                      netSales += parseFloat(record.actualSalesInStore) || 0;
-                    }
-                    if (salesChannelsConfig.from_app) {
-                      netSales += parseFloat(record.actualSalesAppOnline) || 0;
-                    }
-                    if (salesChannelsConfig.online) {
-                      netSales += parseFloat(record.actualSalesOnline) || 0;
-                    }
-
-                    // Add dynamic provider sales
-                    const providerSales = providerList.reduce((sum, provider) => {
-                      const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-                      return sum + (parseFloat(record[providerKey]) || 0);
-                    }, 0);
-                    netSales += providerSales;
+                    const netSales = closeOutDayNetSales(
+                      record,
+                      salesChannelsConfig,
+                      providerList
+                    );
 
                     if (budgetedSales <= 0) {
                       return (
@@ -2793,25 +2753,11 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                   key: 'averageDailyTicket',
                   width: 150,
                   render: (value, record) => {
-                    // Only include enabled sales channels
-                    let netSales = 0;
-                    if (salesChannelsConfig.in_store) {
-                      netSales += parseFloat(record.actualSalesInStore) || 0;
-                    }
-                    if (salesChannelsConfig.from_app) {
-                      netSales += parseFloat(record.actualSalesAppOnline) || 0;
-                    }
-                    if (salesChannelsConfig.online) {
-                      netSales += parseFloat(record.actualSalesOnline) || 0;
-                    }
-
-                    // Add dynamic provider sales
-                    const providerSales = providers.reduce((sum, provider) => {
-                      const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-                      return sum + (parseFloat(record[providerKey]) || 0);
-                    }, 0);
-
-                    netSales += providerSales;
+                    const netSales = closeOutDayNetSales(
+                      record,
+                      salesChannelsConfig,
+                      providers
+                    );
                     const dailyTickets = ensureWholeNumberTickets(record.dailyTickets);
                     const avgDailyTicket = calculateAverageDailyTicket(netSales, dailyTickets);
                     return <Text style={{ backgroundColor: '#f0f8ff', padding: '2px 6px', borderRadius: '3px' }}>${avgDailyTicket.toFixed(2)}</Text>;
@@ -3045,7 +2991,10 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                               const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
                               allSalesFields.push(providerKey);
                             });
-                            const netSalesActualTotal = allSalesFields.reduce((sum, field) => sum + totals[field], 0);
+                            const netSalesActualTotal = pageData.reduce(
+                              (sum, record) => sum + closeOutDayNetSales(record, salesChannelsConfig, providers),
+                              0
+                            );
                             const netUnderBudget =
                               totals.budgetedSales > 0 &&
                               netSalesActualTotal + 0.009 < totals.budgetedSales;
@@ -3165,27 +3114,11 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                                 if (record.restaurant_open === 0) {
                                   return <NetSalesActualCell closed day={record} />;
                                 }
-                                // Calculate the sum of actual sales for this day (including dynamic providers)
-                                // Only include enabled sales channels
-                                let calculatedNetSales = 0;
-                                
-                                if (salesChannelsConfig.in_store) {
-                                  calculatedNetSales += parseFloat(record.actualSalesInStore) || 0;
-                                }
-                                if (salesChannelsConfig.from_app) {
-                                  calculatedNetSales += parseFloat(record.actualSalesAppOnline) || 0;
-                                }
-                                if (salesChannelsConfig.online) {
-                                  calculatedNetSales += parseFloat(record.actualSalesOnline) || 0;
-                                }
-
-                                // Add dynamic provider sales
-                                const providerSales = providers.reduce((sum, provider) => {
-                                  const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-                                  return sum + (parseFloat(record[providerKey]) || 0);
-                                }, 0);
-
-                                calculatedNetSales += providerSales;
+                                const calculatedNetSales = closeOutDayNetSales(
+                                  record,
+                                  salesChannelsConfig,
+                                  providers
+                                );
 
                                 return (
                                   <NetSalesActualCell
@@ -3273,25 +3206,11 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                                 }
                                 const budgetedSales = parseFloat(record.budgetedSales) || 0;
                                 
-                                // Only include enabled sales channels
-                                let netSales = 0;
-                                if (salesChannelsConfig.in_store) {
-                                  netSales += parseFloat(record.actualSalesInStore) || 0;
-                                }
-                                if (salesChannelsConfig.from_app) {
-                                  netSales += parseFloat(record.actualSalesAppOnline) || 0;
-                                }
-                                if (salesChannelsConfig.online) {
-                                  netSales += parseFloat(record.actualSalesOnline) || 0;
-                                }
-
-                                // Add dynamic provider sales
-                                const providerSales = providers.reduce((sum, provider) => {
-                                  const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-                                  return sum + (parseFloat(record[providerKey]) || 0);
-                                }, 0);
-
-                                netSales += providerSales;
+                                const netSales = closeOutDayNetSales(
+                                  record,
+                                  salesChannelsConfig,
+                                  providers
+                                );
                                 const actualSalesBudget = calculateActualSalesBudget(budgetedSales, netSales);
 
                                 return <Text style={{ backgroundColor: '#f0f8ff', padding: '2px 6px', borderRadius: '3px' }}>{actualSalesBudget.toFixed(1)}%</Text>;
@@ -3311,25 +3230,11 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                                 if (record.restaurant_open === 0) {
                                   return <Text style={{ color: '#999', fontStyle: 'italic' }}>CLOSED</Text>;
                                 }
-                                // Only include enabled sales channels
-                                let netSales = 0;
-                                if (salesChannelsConfig.in_store) {
-                                  netSales += parseFloat(record.actualSalesInStore) || 0;
-                                }
-                                if (salesChannelsConfig.from_app) {
-                                  netSales += parseFloat(record.actualSalesAppOnline) || 0;
-                                }
-                                if (salesChannelsConfig.online) {
-                                  netSales += parseFloat(record.actualSalesOnline) || 0;
-                                }
-
-                                // Add dynamic provider sales
-                                const providerSales = providers.reduce((sum, provider) => {
-                                  const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
-                                  return sum + (parseFloat(record[providerKey]) || 0);
-                                }, 0);
-
-                                netSales += providerSales;
+                                const netSales = closeOutDayNetSales(
+                                  record,
+                                  salesChannelsConfig,
+                                  providers
+                                );
                                 const dailyTickets = ensureWholeNumberTickets(record.dailyTickets);
                                 const avgDailyTicket = calculateAverageDailyTicket(netSales, dailyTickets);
                                 return <Text style={{ backgroundColor: '#f0f8ff', padding: '2px 6px', borderRadius: '3px' }}>${avgDailyTicket.toFixed(2)}</Text>;
