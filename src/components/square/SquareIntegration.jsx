@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Card, Space, Spin, Typography } from 'antd';
-import { StarOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { ArrowLeftOutlined, StarOutlined } from '@ant-design/icons';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import SquareConnectButton from './SquareConnectButton';
 import SquareStatusDisplay from './SquareStatusDisplay';
 import useStore from '../../store/store';
 import useTooltips from '../../utils/useTooltips';
 import TooltipIcon from '../common/TooltipIcon';
+import { getPosConnectBackTarget } from '../../utils/posProviderRouting';
 
 const { Paragraph } = Typography;
 
@@ -23,6 +24,8 @@ const isPaidPosPlan = (planName) => planName.includes('grow') || planName.includ
  */
 const SquareIntegration = ({ restaurantId, className = '' }) => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const backTarget = getPosConnectBackTarget(searchParams);
   const checkSquareStatus = useStore((state) => state.checkSquareStatus);
   const squareStatus = useStore((state) => state.squareStatus);
   const subscriptionDetails = useStore((state) => state.subscriptionDetails);
@@ -89,14 +92,23 @@ const SquareIntegration = ({ restaurantId, className = '' }) => {
     return (
       <div className={`w-full mx-auto ${className}`}>
         <div className="bg-white rounded-xl shadow-lg border border-gray-100 p-6 mb-6">
-          <div className="flex-1 border-b border-gray-200 pb-3">
-            <h1 className="text-3xl font-bold text-orange-600 mb-2">
-              POS Integration
-              <TooltipIcon text={tooltips?.header} />
-            </h1>
-            <p className="text-gray-600 text-lg">
-              Connect your point-of-sale system to unlock automated restaurant data sync.
-            </p>
+          <div className="flex flex-col gap-4 border-b border-gray-200 pb-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex-1">
+              <h1 className="text-3xl font-bold text-orange-600 mb-2">
+                POS Integration
+                <TooltipIcon text={tooltips?.header} />
+              </h1>
+              <p className="text-gray-600 text-lg">
+                Connect your point-of-sale system to unlock automated restaurant data sync.
+              </p>
+            </div>
+            <Button
+              icon={<ArrowLeftOutlined />}
+              onClick={() => navigate(backTarget.path)}
+              className="border-gray-300 hover:!border-orange-400 hover:!text-orange-500"
+            >
+              {backTarget.label}
+            </Button>
           </div>
         </div>
 
@@ -140,6 +152,13 @@ const SquareIntegration = ({ restaurantId, className = '' }) => {
               and manage your restaurant operations seamlessly.
             </p>
           </div>
+          <Button
+            icon={<ArrowLeftOutlined />}
+            onClick={() => navigate(backTarget.path)}
+            className="border-gray-300 hover:!border-orange-400 hover:!text-orange-500"
+          >
+            {backTarget.label}
+          </Button>
         </div>
       </div>
 

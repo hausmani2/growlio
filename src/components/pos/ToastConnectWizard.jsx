@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Input, Modal, Select, Spin, message } from 'antd';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { getPosConnectBackTarget } from '../../utils/posProviderRouting';
 import useStore from '../../store/store';
 import useRestaurantRole from '../../hooks/useRestaurantRole';
 import {
@@ -31,6 +32,7 @@ const isPaidPosPlan = (planName) => planName.includes('grow') || planName.includ
 
 const ToastConnectWizard = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const restaurantId = localStorage.getItem('restaurant_id');
   const selectedLocationId =
     useStore((s) => s.selectedLocationId) || localStorage.getItem('selected_location_id');
@@ -203,7 +205,8 @@ const ToastConnectWizard = () => {
 
   const currentPlanName = latestPlanName || getPlanName(subscriptionDetails?.package || currentPackage);
   const canUsePosIntegrations = isPaidPosPlan(currentPlanName);
-  const goBackToCatalog = () => navigate('/dashboard/pos-integrations');
+  const backTarget = getPosConnectBackTarget(searchParams);
+  const goBackToCatalog = () => navigate(backTarget.path);
 
   if (isCheckingPlan || subscriptionDetailsLoading || roleLoading) {
     return (
@@ -220,6 +223,7 @@ const ToastConnectWizard = () => {
           title="Connect Toast POS"
           description="Toast Standard API credentials sync sales and labor into Growlio."
           onBack={goBackToCatalog}
+          backLabel={backTarget.label}
         />
         <PosUpgradeCard onUpgrade={() => navigate('/dashboard/pricing')} />
       </PosConnectPage>
@@ -241,6 +245,7 @@ const ToastConnectWizard = () => {
           title="Toast POS"
           description="Toast is connected for this restaurant."
           onBack={goBackToCatalog}
+          backLabel={backTarget.label}
         />
         <ToastStatusPanel status={toastConnectionData} canManage={false} />
       </PosConnectPage>
@@ -255,6 +260,7 @@ const ToastConnectWizard = () => {
         title="Connect Toast POS"
         description="Use Toast Standard API credentials. One credential can cover multiple locations."
         onBack={goBackToCatalog}
+        backLabel={backTarget.label}
       />
       <PosConnectStepper current={step} />
       <PosConnectAlerts error={error} success={testMessage} />
@@ -391,7 +397,7 @@ const ToastConnectWizard = () => {
               Map locations
             </Button>
             <Button size="large" onClick={goBackToCatalog}>
-              Back to POS integrations
+              {backTarget.label}
             </Button>
           </div>
         </div>

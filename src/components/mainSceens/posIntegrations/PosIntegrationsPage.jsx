@@ -11,12 +11,15 @@ import { useNavigate } from 'react-router-dom';
 import useStore from '../../../store/store';
 import PageHeaderSection from '../../common/PageHeaderSection';
 import {
+  POS_CONNECT_FROM,
   getPosProviderRoute,
   isGeniusIntegration,
   isSquareIntegration,
   isToastIntegration,
+  withPosConnectFrom,
 } from '../../../utils/posProviderRouting';
 import { isGeniusMappedForLocation, isToastMappedForLocation } from '../../../utils/posSyncRouting';
+import { getPosPrimary, setPosPrimary } from '../../../services/posPrimaryApi';
 
 const { Text } = Typography;
 
@@ -62,6 +65,9 @@ const PosIntegrationsPage = () => {
   const [showUpgradeRequired, setShowUpgradeRequired] = React.useState(false);
   const [isCheckingPlan, setIsCheckingPlan] = React.useState(false);
   const [latestPlanName, setLatestPlanName] = React.useState('');
+  const [primaryProvider, setPrimaryProvider] = React.useState('');
+  const [connectedProviders, setConnectedProviders] = React.useState([]);
+  const [savingPrimary, setSavingPrimary] = React.useState(false);
 
   const restaurantId = localStorage.getItem('restaurant_id');
   const locationId = selectedLocationId || localStorage.getItem('selected_location_id');
@@ -79,6 +85,17 @@ const PosIntegrationsPage = () => {
       checkSquareStatus(restaurantId);
       checkToastStatus?.(restaurantId);
       checkGeniusStatus?.(restaurantId);
+      if (locationId) {
+        getPosPrimary(restaurantId, locationId)
+          .then((data) => {
+            setPrimaryProvider(data?.primary_provider || '');
+            setConnectedProviders(data?.connected_providers || []);
+          })
+          .catch(() => {
+            setPrimaryProvider('');
+            setConnectedProviders([]);
+          });
+      }
       setIsCheckingPlan(true);
       const subscriptionPromise = fetchCurrentSubscriptionDetails?.(true);
       if (subscriptionPromise?.finally) {
@@ -101,7 +118,7 @@ const PosIntegrationsPage = () => {
     return () => {
       isMounted = false;
     };
-  }, [restaurantId, checkSquareStatus, checkToastStatus, checkGeniusStatus, fetchCurrentSubscriptionDetails]);
+  }, [restaurantId, locationId, squareStatus, toastStatus, geniusStatus, checkSquareStatus, checkToastStatus, checkGeniusStatus, fetchCurrentSubscriptionDetails]);
 
   const currentPlanName = latestPlanName || getPlanName(subscriptionDetails?.package || currentPackage);
   const canUsePosIntegrations = isPaidPosPlan(currentPlanName);
@@ -160,7 +177,7 @@ const PosIntegrationsPage = () => {
     }
 
     const route = getPosProviderRoute(record);
-    if (route) navigate(route);
+    if (route) navigate(withPosConnectFrom(route, POS_CONNECT_FROM.POS_INTEGRATIONS));
   };
 
   const columns = [
@@ -240,7 +257,7 @@ const PosIntegrationsPage = () => {
     <div className="p-4 md:p-6">
       <PageHeaderSection
         title="POS Integrations"
-        description="Review available point-of-sale providers and connect the one your restaurant uses."
+        description="Connect Square, Toast, and Genius. Choose one Primary POS for Close Out."
       />
 
       {error && (
@@ -272,6 +289,47 @@ const PosIntegrationsPage = () => {
             <Button type="primary" size="large" onClick={() => navigate('/dashboard/pricing')}>
               Upgrade My Plan
             </Button>
+          </div>
+        </Card>
+      )}
+
+      {connectedProviders.length > 0 && (
+        <Card className="mb-6 border border-gray-100 shadow-lg">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div>
+              <h2 className="mb-1 text-lg font-semibold text-gray-900">Primary POS for Close Out</h2>
+              <p className="mb-0 text-sm text-gray-500">
+                Only the Primary POS fills Close Out. Changing it does not overwrite existing Close Out days.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {connectedProviders.map((provider) => (
+                <Button
+                  key={provider}
+                  type={primaryProvider === provider ? 'primary' : 'default'}
+                  loading={savingPrimary}
+                  onClick={async () => {
+                    if (!restaurantId || !locationId || provider === primaryProvider) return;
+                    setSavingPrimary(true);
+                    try {
+                      const data = await setPosPrimary({
+                        restaurantId,
+                        locationId,
+                        primaryProvider: provider,
+                      });
+                      setPrimaryProvider(data?.primary_provider || provider);
+                      setConnectedProviders(data?.connected_providers || connectedProviders);
+                    } catch (error) {
+                      // Keep the current Primary POS if the save fails.
+                    } finally {
+                      setSavingPrimary(false);
+                    }
+                  }}
+                >
+                  {provider === 'square' ? 'Square' : provider === 'toast' ? 'Toast' : 'Genius'}
+                </Button>
+              ))}
+            </div>
           </div>
         </Card>
       )}

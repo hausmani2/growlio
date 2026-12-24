@@ -22,6 +22,7 @@ import {
   persistConnectPosReturn,
   readConnectPosReturn,
 } from '../../utils/onboardingUtils';
+import { POS_CONNECT_FROM, withPosConnectFrom } from '../../utils/posProviderRouting';
 
 const DEFAULT_SETUP_NEXT = '/dashboard/basic-information';
 const DEFAULT_BUDGET_NEXT = ONBOARDING_ROUTES.DASHBOARD_BUDGET;
@@ -406,7 +407,14 @@ const OnboardingConnectPosPage = () => {
                   ) : selectedProvider.id === 'toast' ? (
                     <button
                       type="button"
-                      onClick={() => navigate('/dashboard/toast')}
+                      onClick={() =>
+                        navigate(
+                          withPosConnectFrom('/dashboard/toast', POS_CONNECT_FROM.CONNECT_POS, {
+                            origin: from,
+                            next,
+                          })
+                        )
+                      }
                       className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#FF6900] text-base font-semibold text-white hover:bg-[#ea580c]"
                     >
                       {isToastConnected ? 'Manage Toast POS' : 'Connect Toast POS'}
@@ -414,7 +422,14 @@ const OnboardingConnectPosPage = () => {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => navigate('/dashboard/genius')}
+                      onClick={() =>
+                        navigate(
+                          withPosConnectFrom('/dashboard/genius', POS_CONNECT_FROM.CONNECT_POS, {
+                            origin: from,
+                            next,
+                          })
+                        )
+                      }
                       className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#0f172a] text-base font-semibold text-white hover:bg-slate-800"
                     >
                       {isGeniusConnected ? 'Manage Genius POS' : 'Connect Genius POS'}

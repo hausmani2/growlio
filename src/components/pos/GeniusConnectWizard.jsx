@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Input, Modal, Select, Spin, message } from 'antd';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { getPosConnectBackTarget } from '../../utils/posProviderRouting';
 import useStore from '../../store/store';
 import useRestaurantRole from '../../hooks/useRestaurantRole';
 import {
@@ -20,6 +21,7 @@ import {
   PosConnectStepper,
   PosField,
   PosInstructionList,
+  PosProcessingCard,
   PosUpgradeCard,
 } from './PosConnectShell';
 
@@ -32,6 +34,7 @@ const isPaidPosPlan = (planName) => planName.includes('grow') || planName.includ
 
 const GeniusConnectWizard = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const restaurantId = localStorage.getItem('restaurant_id');
   const selectedLocationId =
     useStore((s) => s.selectedLocationId) || localStorage.getItem('selected_location_id');
@@ -54,6 +57,7 @@ const GeniusConnectWizard = () => {
   const [error, setError] = useState('');
   const [testMessage, setTestMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState('');
   const [tested, setTested] = useState(false);
   const [rotateOpen, setRotateOpen] = useState(false);
   const [rotateSecret, setRotateSecret] = useState('');
@@ -89,13 +93,13 @@ const GeniusConnectWizard = () => {
   }, [restaurantId, fetchLocations, checkGeniusStatus, fetchCurrentSubscriptionDetails]);
 
   useEffect(() => {
-    if (!geniusConnectionData?.connected) return;
+    if (!geniusConnectionData?.connected || busy) return;
     setDiscovered(geniusConnectionData.locations || []);
     const hasMapping = (geniusConnectionData.locations || []).some(
       (row) => row.growlio_location_id
     );
     setStep(hasMapping ? 3 : 2);
-  }, [geniusConnectionData]);
+  }, [geniusConnectionData, busy]);
 
   const payload = {
     restaurant_id: restaurantId,
@@ -114,6 +118,7 @@ const GeniusConnectWizard = () => {
 
   const handleTest = async () => {
     setBusy(true);
+    setBusyAction('test');
     setError('');
     setTestMessage('');
     setTested(false);
@@ -131,6 +136,7 @@ const GeniusConnectWizard = () => {
       setError(err?.response?.data?.message || 'Genius connection test failed.');
     } finally {
       setBusy(false);
+      setBusyAction('');
     }
   };
 
@@ -140,6 +146,7 @@ const GeniusConnectWizard = () => {
       return;
     }
     setBusy(true);
+    setBusyAction('save');
     setError('');
     try {
       const result = await saveGeniusCredentials(payload);
@@ -167,11 +174,13 @@ const GeniusConnectWizard = () => {
       );
     } finally {
       setBusy(false);
+      setBusyAction('');
     }
   };
 
   const handleMap = async () => {
     setBusy(true);
+    setBusyAction('map');
     setError('');
     try {
       const rows = discovered.length ? discovered : geniusConnectionData?.locations || [];
@@ -195,11 +204,13 @@ const GeniusConnectWizard = () => {
       );
     } finally {
       setBusy(false);
+      setBusyAction('');
     }
   };
 
   const handleSync = async () => {
     setBusy(true);
+    setBusyAction('sync');
     setError('');
     try {
       await runInitialSync(selectedLocationId);
@@ -211,6 +222,7 @@ const GeniusConnectWizard = () => {
       );
     } finally {
       setBusy(false);
+      setBusyAction('');
     }
   };
 
@@ -250,7 +262,8 @@ const GeniusConnectWizard = () => {
 
   const currentPlanName = latestPlanName || getPlanName(subscriptionDetails?.package || currentPackage);
   const canUsePosIntegrations = isPaidPosPlan(currentPlanName);
-  const goBackToCatalog = () => navigate('/dashboard/pos-integrations');
+  const backTarget = getPosConnectBackTarget(searchParams);
+  const goBackToCatalog = () => navigate(backTarget.path);
 
   if (isCheckingPlan || subscriptionDetailsLoading || roleLoading) {
     return (
@@ -267,6 +280,7 @@ const GeniusConnectWizard = () => {
           title="Connect Genius POS"
           description="Enter the Genius Client ID and Client Secret to sync sales and labor."
           onBack={goBackToCatalog}
+          backLabel={backTarget.label}
         />
         <PosUpgradeCard onUpgrade={() => navigate('/dashboard/pricing')} />
       </PosConnectPage>
@@ -288,6 +302,7 @@ const GeniusConnectWizard = () => {
           title="Genius POS"
           description="Genius is connected for this restaurant."
           onBack={goBackToCatalog}
+          backLabel={backTarget.label}
         />
         <GeniusStatusPanel status={geniusConnectionData} canManage={false} />
       </PosConnectPage>
@@ -295,6 +310,35 @@ const GeniusConnectWizard = () => {
   }
 
   const mappingRows = discovered.length ? discovered : geniusConnectionData?.locations || [];
+  const processingCopy = {
+    test: {
+      title: 'Testing your Genius connection',
+      message:
+        'Growlio is checking your Client ID and Client Secret. This can take a moment. Please keep this page open.',
+      detail: 'There is no issue. We are verifying the keys before anything is saved.',
+    },
+    save: {
+      title: 'Processing your Genius data',
+      message:
+        'This can take a few minutes. Growlio is connecting this location and fetching your sales and labor. Please keep this page open.',
+      detail:
+        'There is no issue. We are processing your data and will finish shortly.',
+    },
+    map: {
+      title: 'Processing your Genius data',
+      message:
+        'This can take a few minutes. Growlio is mapping the location and fetching your sales and labor. Please keep this page open.',
+      detail:
+        'There is no issue. We are processing your data and will finish shortly.',
+    },
+    sync: {
+      title: 'Fetching your Genius data',
+      message:
+        'This can take a few minutes. Growlio is updating sales and labor from Genius. Please keep this page open.',
+      detail:
+        'There is no issue. We are processing your data and will finish shortly.',
+    },
+  }[busyAction];
 
   return (
     <PosConnectPage>
@@ -302,11 +346,20 @@ const GeniusConnectWizard = () => {
         title="Connect Genius POS"
         description="Enter the Genius Client ID and Client Secret. Growlio tests them immediately, then uses those keys to fetch sales and labor."
         onBack={goBackToCatalog}
+        backLabel={backTarget.label}
       />
       <PosConnectStepper current={step} />
-      <PosConnectAlerts error={error} success={testMessage} />
+      {!processingCopy ? <PosConnectAlerts error={error} success={testMessage} /> : null}
 
-      {step === 0 && (
+      {processingCopy ? (
+        <PosProcessingCard
+          title={processingCopy.title}
+          message={processingCopy.message}
+          detail={processingCopy.detail}
+        />
+      ) : null}
+
+      {!processingCopy && step === 0 && (
         <PosConnectCard
           title="What Genius needs from you"
           description="Have these two keys ready before you continue."
@@ -327,24 +380,29 @@ const GeniusConnectWizard = () => {
         </PosConnectCard>
       )}
 
-      {step === 1 && (
+      {!processingCopy && step === 1 && (
         <PosConnectCard
           title="Enter Genius credentials"
           description="Test the keys first. Save stays locked until the connection succeeds."
           footer={
             <>
-              <Button size="large" onClick={() => setStep(0)}>
+              <Button size="large" disabled={busy} onClick={() => setStep(0)}>
                 Back
               </Button>
-              <Button size="large" loading={busy} onClick={handleTest}>
+              <Button
+                size="large"
+                loading={busyAction === 'test'}
+                disabled={busy}
+                onClick={handleTest}
+              >
                 Test connection
               </Button>
               <Button
                 type="primary"
                 size="large"
-                loading={busy}
+                loading={busyAction === 'save'}
                 onClick={handleSave}
-                disabled={!tested}
+                disabled={!tested || busy}
               >
                 Save and continue
               </Button>
@@ -384,16 +442,22 @@ const GeniusConnectWizard = () => {
         </PosConnectCard>
       )}
 
-      {step === 2 && (
+      {!processingCopy && step === 2 && (
         <PosConnectCard
           title="Map Genius location"
           description="Match the Genius location to a Growlio location. One POS provider can be active per location."
           footer={
             <>
-              <Button size="large" onClick={() => setStep(3)}>
+              <Button size="large" disabled={busy} onClick={() => setStep(3)}>
                 Skip for now
               </Button>
-              <Button type="primary" size="large" loading={busy} onClick={handleMap}>
+              <Button
+                type="primary"
+                size="large"
+                loading={busyAction === 'map'}
+                disabled={busy}
+                onClick={handleMap}
+              >
                 Save mapping
               </Button>
             </>
@@ -433,7 +497,7 @@ const GeniusConnectWizard = () => {
         </PosConnectCard>
       )}
 
-      {step === 3 && (
+      {!processingCopy && step === 3 && (
         <div className="space-y-4">
           <GeniusStatusPanel
             status={geniusConnectionData}
@@ -450,7 +514,7 @@ const GeniusConnectWizard = () => {
               Map locations
             </Button>
             <Button size="large" onClick={goBackToCatalog}>
-              Back to POS integrations
+              {backTarget.label}
             </Button>
           </div>
         </div>

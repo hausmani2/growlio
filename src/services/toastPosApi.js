@@ -38,6 +38,47 @@ export const disconnectToast = async (payload) => {
   return response.data;
 };
 
+const detailsParams = (restaurantId, extra = {}) => {
+  const params = restaurantParams(
+    restaurantId,
+    extra.locationId || localStorage.getItem('selected_location_id')
+  );
+  if (extra.pageNumber) params.page = extra.pageNumber;
+  if (extra.pageSize) params.page_size = extra.pageSize;
+  return params;
+};
+
+export const fetchToastPosLocations = async ({ restaurantId, locationId } = {}) => {
+  const response = await apiGet('/toast_pos/locations/synced/', {
+    params: detailsParams(restaurantId, { locationId }),
+  });
+  return response.data;
+};
+
+export const fetchToastPosOrders = async ({
+  restaurantId,
+  locationId,
+  pageNumber = 1,
+  pageSize = 10,
+} = {}) => {
+  const response = await apiGet('/toast_pos/orders/', {
+    params: detailsParams(restaurantId, { locationId, pageNumber, pageSize }),
+  });
+  return response.data;
+};
+
+export const fetchToastPosTimecards = async ({
+  restaurantId,
+  locationId,
+  pageNumber = 1,
+  pageSize = 10,
+} = {}) => {
+  const response = await apiGet('/toast_pos/timecards/', {
+    params: detailsParams(restaurantId, { locationId, pageNumber, pageSize }),
+  });
+  return response.data;
+};
+
 export const triggerToastSync = async (restaurantId, options = {}) => {
   const locationId =
     options.locationId || localStorage.getItem('selected_location_id');
@@ -48,6 +89,8 @@ export const triggerToastSync = async (restaurantId, options = {}) => {
       location_id: locationId,
       start_date: options.startDate,
       end_date: options.endDate,
+      dates: options.dates,
+      skip_existing: Boolean(options.skipExisting),
     },
     180000
   );

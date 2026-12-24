@@ -68,6 +68,15 @@ import PosTimecards from './components/mainSceens/posDetails/PosTimecards';
 import PosIntegrationsPage from './components/mainSceens/posIntegrations/PosIntegrationsPage';
 import ToastConnectWizard from './components/pos/ToastConnectWizard';
 import GeniusConnectWizard from './components/pos/GeniusConnectWizard';
+import SquarePosDataGuard from './components/pos/SquarePosDataGuard';
+import GeniusPosDataGuard from './components/pos/GeniusPosDataGuard';
+import GeniusOrders from './components/mainSceens/posDetails/GeniusOrders';
+import GeniusLocations from './components/mainSceens/posDetails/GeniusLocations';
+import GeniusTimecards from './components/mainSceens/posDetails/GeniusTimecards';
+import ToastPosDataGuard from './components/pos/ToastPosDataGuard';
+import ToastOrders from './components/mainSceens/posDetails/ToastOrders';
+import ToastLocations from './components/mainSceens/posDetails/ToastLocations';
+import ToastTimecards from './components/mainSceens/posDetails/ToastTimecards';
 import SuperAdminPosIntegrations from './components/superadmin/components/SuperAdminPosIntegrations';
 import FoodCostingPage from './components/mainSceens/foodCosting/FoodCostingPage';
 import DeliveryIntelligencePage from './components/mainSceens/foodCosting/DeliveryIntelligencePage';
@@ -350,11 +359,17 @@ function App() {
           <Route path="/dashboard/chat" element={<Wrapper showSidebar={true} children={<ChatPage />} className="!p-0 !h-full relative" />} />
           <Route path="/dashboard/square" element={<Wrapper showSidebar={true} children={<SquareIntegration />} />} />
           <Route path="/dashboard/toast" element={<Wrapper showSidebar={true} children={<ToastConnectWizard />} />} />
+          <Route path="/dashboard/toast/orders" element={<Wrapper showSidebar={true} children={<ToastPosDataGuard><ToastOrders /></ToastPosDataGuard>} />} />
+          <Route path="/dashboard/toast/locations" element={<Wrapper showSidebar={true} children={<ToastPosDataGuard><ToastLocations /></ToastPosDataGuard>} />} />
+          <Route path="/dashboard/toast/timecards" element={<Wrapper showSidebar={true} children={<ToastPosDataGuard><ToastTimecards /></ToastPosDataGuard>} />} />
           <Route path="/dashboard/genius" element={<Wrapper showSidebar={true} children={<GeniusConnectWizard />} />} />
-          <Route path="/dashboard/pos/orders" element={<Wrapper showSidebar={true} children={<PosOrders />} />} />
-          <Route path="/dashboard/pos/locations" element={<Wrapper showSidebar={true} children={<PosLocations />} />} />
-          <Route path="/dashboard/pos/payments" element={<Wrapper showSidebar={true} children={<PosPayments />} />} />
-          <Route path="/dashboard/pos/timecards" element={<Wrapper showSidebar={true} children={<PosTimecards />} />} />
+          <Route path="/dashboard/genius/orders" element={<Wrapper showSidebar={true} children={<GeniusPosDataGuard><GeniusOrders /></GeniusPosDataGuard>} />} />
+          <Route path="/dashboard/genius/locations" element={<Wrapper showSidebar={true} children={<GeniusPosDataGuard><GeniusLocations /></GeniusPosDataGuard>} />} />
+          <Route path="/dashboard/genius/timecards" element={<Wrapper showSidebar={true} children={<GeniusPosDataGuard><GeniusTimecards /></GeniusPosDataGuard>} />} />
+          <Route path="/dashboard/pos/orders" element={<Wrapper showSidebar={true} children={<SquarePosDataGuard><PosOrders /></SquarePosDataGuard>} />} />
+          <Route path="/dashboard/pos/locations" element={<Wrapper showSidebar={true} children={<SquarePosDataGuard><PosLocations /></SquarePosDataGuard>} />} />
+          <Route path="/dashboard/pos/payments" element={<Wrapper showSidebar={true} children={<SquarePosDataGuard><PosPayments /></SquarePosDataGuard>} />} />
+          <Route path="/dashboard/pos/timecards" element={<Wrapper showSidebar={true} children={<SquarePosDataGuard><PosTimecards /></SquarePosDataGuard>} />} />
           <Route path="/dashboard/pos-integrations" element={<Wrapper showSidebar={true} children={<PosIntegrationsPage />} />} />
           <Route path="/dashboard/food-costing" element={<Wrapper showSidebar={true} children={<FoodCostingPage />} />} />
           <Route path="/dashboard/delivery-intelligence" element={<Wrapper showSidebar={true} children={<DeliveryIntelligencePage />} />} />

@@ -177,40 +177,48 @@ const Wrapper = ({ showSidebar = false, children, className }) => {
   const squareStatus = useStore((state) => state.squareStatus);
   const squareConnectionData = useStore((state) => state.squareConnectionData);
   const checkToastStatus = useStore((state) => state.checkToastStatus);
+  const toastStatus = useStore((state) => state.toastStatus);
   const toastConnectionData = useStore((state) => state.toastConnectionData);
   const checkGeniusStatus = useStore((state) => state.checkGeniusStatus);
+  const geniusStatus = useStore((state) => state.geniusStatus);
   const geniusConnectionData = useStore((state) => state.geniusConnectionData);
-  const lastSquareStatusRestaurantIdRef = useRef(null);
-
-  const handleSquarePosClick = async () => {
-    const restaurantId = localStorage.getItem('restaurant_id');
-    if (restaurantId) {
-      await checkSquareStatus(restaurantId);
-    }
-    navigate('/dashboard/square');
-  };
+  const lastPosStatusKeyRef = useRef(null);
+  const selectedRestaurantId = restaurantId || localStorage.getItem('restaurant_id');
 
   useEffect(() => {
     if (!showSidebar || !posEnabled) return;
-
-    const restaurantId = localStorage.getItem('restaurant_id');
-    if (!restaurantId) return;
+    if (!selectedRestaurantId) return;
 
     // Avoid duplicate calls for the same selected restaurant.
-    if (lastSquareStatusRestaurantIdRef.current === restaurantId) return;
-    lastSquareStatusRestaurantIdRef.current = restaurantId;
+    if (lastPosStatusKeyRef.current === selectedRestaurantId) return;
+    lastPosStatusKeyRef.current = selectedRestaurantId;
 
-    checkSquareStatus(restaurantId);
-    checkToastStatus?.(restaurantId);
-    checkGeniusStatus?.(restaurantId);
-  }, [showSidebar, checkSquareStatus, checkToastStatus, checkGeniusStatus]);
+    checkSquareStatus(selectedRestaurantId);
+    checkToastStatus?.(selectedRestaurantId);
+    checkGeniusStatus?.(selectedRestaurantId);
+  }, [
+    showSidebar,
+    posEnabled,
+    selectedRestaurantId,
+    checkSquareStatus,
+    checkToastStatus,
+    checkGeniusStatus,
+  ]);
 
-  const isPosConnected = useMemo(() => {
+  const isSquareConnected = useMemo(() => {
     if (squareStatus === 'connected') return true;
-    const connectedFlag = squareConnectionData?.connected;
-    if (connectedFlag === true) return true;
-    return Boolean(toastConnectionData?.connected || geniusConnectionData?.connected);
-  }, [squareStatus, squareConnectionData, toastConnectionData, geniusConnectionData]);
+    return squareConnectionData?.connected === true;
+  }, [squareStatus, squareConnectionData]);
+
+  const isToastConnected = useMemo(() => {
+    if (toastStatus === 'connected') return true;
+    return Boolean(toastConnectionData?.connected);
+  }, [toastStatus, toastConnectionData]);
+
+  const isGeniusConnected = useMemo(() => {
+    if (geniusStatus === 'connected') return true;
+    return Boolean(geniusConnectionData?.connected);
+  }, [geniusStatus, geniusConnectionData]);
   
   // Get onboarding status for Training menu gating and user mode determination
   const { 
@@ -630,7 +638,7 @@ const Wrapper = ({ showSidebar = false, children, className }) => {
           label: 'POS',
           onClick: () => navigate('/dashboard/pos-integrations'),
         },
-        ...(posEnabled && isPosConnected
+        ...(posEnabled && isSquareConnected
           ? [
               {
                 key: 'square',
@@ -656,6 +664,68 @@ const Wrapper = ({ showSidebar = false, children, className }) => {
                     key: 'pos-orders',
                     label: 'Orders',
                     onClick: () => navigate('/dashboard/pos/orders'),
+                  },
+                ],
+              },
+            ]
+          : []),
+        ...(posEnabled && isToastConnected
+          ? [
+              {
+                key: 'toast',
+                icon: <ShoppingOutlined />,
+                label: 'Toast',
+                children: [
+                  {
+                    key: 'toast-connection',
+                    label: 'Connection',
+                    onClick: () => navigate('/dashboard/toast'),
+                  },
+                  {
+                    key: 'toast-timecards',
+                    label: 'Timecards',
+                    onClick: () => navigate('/dashboard/toast/timecards'),
+                  },
+                  {
+                    key: 'toast-locations',
+                    label: 'Locations',
+                    onClick: () => navigate('/dashboard/toast/locations'),
+                  },
+                  {
+                    key: 'toast-orders',
+                    label: 'Orders',
+                    onClick: () => navigate('/dashboard/toast/orders'),
+                  },
+                ],
+              },
+            ]
+          : []),
+        ...(posEnabled && isGeniusConnected
+          ? [
+              {
+                key: 'genius',
+                icon: <ShoppingOutlined />,
+                label: 'Genius',
+                children: [
+                  {
+                    key: 'genius-connection',
+                    label: 'Connection',
+                    onClick: () => navigate('/dashboard/genius'),
+                  },
+                  {
+                    key: 'genius-timecards',
+                    label: 'Timecards',
+                    onClick: () => navigate('/dashboard/genius/timecards'),
+                  },
+                  {
+                    key: 'genius-locations',
+                    label: 'Locations',
+                    onClick: () => navigate('/dashboard/genius/locations'),
+                  },
+                  {
+                    key: 'genius-orders',
+                    label: 'Orders',
+                    onClick: () => navigate('/dashboard/genius/orders'),
                   },
                 ],
               },
@@ -832,6 +902,16 @@ const Wrapper = ({ showSidebar = false, children, className }) => {
       'go to your budget',
       'pos',
       'square',
+      'toast',
+      'toast-connection',
+      'toast-timecards',
+      'toast-locations',
+      'toast-orders',
+      'genius',
+      'genius-connection',
+      'genius-timecards',
+      'genius-locations',
+      'genius-orders',
       'pos-payments',
       'pos-timecards',
       'pos-locations',

@@ -31,24 +31,58 @@ export const isGeniusMappedForLocation = (geniusConnectionData, locationId) => {
   );
 };
 
-export const shouldUseToastSync = ({
-  squareStatus,
-  squareConnectionData,
-  toastConnectionData,
-  locationId,
-} = {}) => {
-  if (isSquareConnectedStatus(squareStatus, squareConnectionData)) return false;
-  return isToastMappedForLocation(toastConnectionData, locationId);
-};
-
-export const shouldUseGeniusSync = ({
+export const resolvePrimaryPosProvider = ({
+  primaryProvider,
   squareStatus,
   squareConnectionData,
   toastConnectionData,
   geniusConnectionData,
   locationId,
 } = {}) => {
-  if (isSquareConnectedStatus(squareStatus, squareConnectionData)) return false;
-  if (isToastMappedForLocation(toastConnectionData, locationId)) return false;
-  return isGeniusMappedForLocation(geniusConnectionData, locationId);
+  const squareConnected = isSquareConnectedStatus(squareStatus, squareConnectionData);
+  const toastMapped = isToastMappedForLocation(toastConnectionData, locationId);
+  const geniusMapped = isGeniusMappedForLocation(geniusConnectionData, locationId);
+  const connected = [];
+  if (squareConnected) connected.push('square');
+  if (toastMapped) connected.push('toast');
+  if (geniusMapped) connected.push('genius');
+
+  const requested = String(primaryProvider || '').toLowerCase();
+  if (requested && connected.includes(requested)) return requested;
+  if (squareConnected) return 'square';
+  if (toastMapped) return 'toast';
+  if (geniusMapped) return 'genius';
+  return 'none';
 };
+
+export const shouldUseToastSync = ({
+  primaryProvider,
+  squareStatus,
+  squareConnectionData,
+  toastConnectionData,
+  locationId,
+} = {}) =>
+  resolvePrimaryPosProvider({
+    primaryProvider,
+    squareStatus,
+    squareConnectionData,
+    toastConnectionData,
+    locationId,
+  }) === 'toast';
+
+export const shouldUseGeniusSync = ({
+  primaryProvider,
+  squareStatus,
+  squareConnectionData,
+  toastConnectionData,
+  geniusConnectionData,
+  locationId,
+} = {}) =>
+  resolvePrimaryPosProvider({
+    primaryProvider,
+    squareStatus,
+    squareConnectionData,
+    toastConnectionData,
+    geniusConnectionData,
+    locationId,
+  }) === 'genius';

@@ -954,7 +954,9 @@ const ProtectedRoutes = () => {
     const needsSubscriptionForThisRoute =
       location.pathname === '/dashboard/square' ||
       location.pathname === '/dashboard/toast' ||
-      location.pathname === '/dashboard/genius';
+      location.pathname.startsWith('/dashboard/toast/') ||
+      location.pathname === '/dashboard/genius' ||
+      location.pathname.startsWith('/dashboard/genius/');
     if (!needsSubscriptionForThisRoute) return;
     if (subscriptionDetails) return;
     if (!fetchCurrentSubscriptionDetails) return;
@@ -991,7 +993,9 @@ const ProtectedRoutes = () => {
     (isCheckingSubscription &&
       (location.pathname === '/dashboard/square' ||
         location.pathname === '/dashboard/toast' ||
-        location.pathname === '/dashboard/genius') &&
+        location.pathname.startsWith('/dashboard/toast/') ||
+        location.pathname === '/dashboard/genius' ||
+        location.pathname.startsWith('/dashboard/genius/')) &&
       !subscriptionDetails)
   );
   

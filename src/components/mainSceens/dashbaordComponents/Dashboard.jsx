@@ -26,7 +26,12 @@ import { maybeWarnPreviousWeekIncomplete, NAVIGATE_TO_CLOSE_OUT_WEEK_EVENT } fro
 import { setDayjsWeekStart } from '../../../utils/weekStart';
 import CloseDayOverview from './CloseDayOverview';
 import { OPEN_SALES_MODAL_EVENT } from '../../../utils/salesEnteredGate';
-import { isGeniusMappedForLocation, isToastMappedForLocation } from '../../../utils/posSyncRouting';
+import { getPosPrimary } from '../../../services/posPrimaryApi';
+import {
+  isGeniusMappedForLocation,
+  isToastMappedForLocation,
+  resolvePrimaryPosProvider,
+} from '../../../utils/posSyncRouting';
 
 const { Title } = Typography;
 const { Option } = Select;
@@ -88,6 +93,15 @@ const Dashboard = () => {
   const isToastMapped = isToastMappedForLocation(toastConnectionData, locationIdForPos);
   const isGeniusMapped = isGeniusMappedForLocation(geniusConnectionData, locationIdForPos);
   const isPosConnected = isSquareConnected || isToastMapped || isGeniusMapped;
+  const [primaryPosProvider, setPrimaryPosProvider] = useState(null);
+  const closeOutPosProvider = resolvePrimaryPosProvider({
+    primaryProvider: primaryPosProvider,
+    squareStatus,
+    squareConnectionData,
+    toastConnectionData,
+    geniusConnectionData,
+    locationId: locationIdForPos,
+  });
 
   // Restaurant goals functionality
   const { getRestaurentGoal, restaurantGoals, restaurantGoalsLoading, restaurantGoalsError } = useStore();
@@ -301,8 +315,13 @@ const Dashboard = () => {
     if (restaurantId) {
       checkToastStatus?.(restaurantId);
       checkGeniusStatus?.(restaurantId);
+      if (locationIdForPos) {
+        getPosPrimary(restaurantId, locationIdForPos)
+          .then((data) => setPrimaryPosProvider(data?.primary_provider || null))
+          .catch(() => setPrimaryPosProvider(null));
+      }
     }
-  }, [checkToastStatus, checkGeniusStatus, selectedLocationId]);
+  }, [checkToastStatus, checkGeniusStatus, selectedLocationId, locationIdForPos]);
 
   // Let guidance system know Sales/Labor/COGS tables are mounted (data-guidance anchors exist)
   const hadTablesForGuidanceRef = useRef(false);
@@ -414,7 +433,7 @@ const Dashboard = () => {
         weekStart,
       });
 
-    if ((isToastMapped || isGeniusMapped) && !isSquareConnected) {
+    if (closeOutPosProvider === 'toast' || closeOutPosProvider === 'genius') {
       await startToastOrSquareSync();
       return;
     }
@@ -994,9 +1013,9 @@ const Dashboard = () => {
                   <Tooltip
                   title={
                     isPosConnected
-                      ? isGeniusMapped && !isSquareConnected && !isToastMapped
+                      ? closeOutPosProvider === 'genius'
                         ? 'Import This Week, specific days, or previous weeks from Genius without overwriting existing data.'
-                        : isToastMapped && !isSquareConnected
+                        : closeOutPosProvider === 'toast'
                           ? 'Import This Week, specific days, or previous weeks from Toast without overwriting existing data.'
                           : 'Import This Week, specific days, or previous weeks from Square without overwriting existing data.'
                       : 'Connect your POS Integration account to sync data.'

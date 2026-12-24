@@ -70,4 +70,35 @@ describe('posSyncRouting', () => {
       false
     );
   });
+
+  it('uses the selected Primary POS when more than one provider is connected', () => {
+    assert.equal(
+      shouldUseToastSync({
+        primaryProvider: 'toast',
+        squareStatus: 'connected',
+        toastConnectionData: {
+          connected: true,
+          mapped_location: { growlio_location_id: 68 },
+        },
+        locationId: 68,
+      }),
+      true
+    );
+    assert.equal(
+      shouldUseGeniusSync({
+        primaryProvider: 'genius',
+        squareStatus: 'connected',
+        toastConnectionData: {
+          connected: true,
+          mapped_location: { growlio_location_id: 68 },
+        },
+        geniusConnectionData: {
+          connected: true,
+          mapped_location: { growlio_location_id: 68 },
+        },
+        locationId: 68,
+      }),
+      true
+    );
+  });
 });

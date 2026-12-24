@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Button } from 'antd';
+import { Alert, Button, Spin } from 'antd';
 import { ArrowLeftOutlined, CheckOutlined } from '@ant-design/icons';
 
 export const POS_CONNECT_STEPS = ['Instructions', 'Credentials', 'Map locations', 'Status'];
@@ -8,7 +8,12 @@ export const PosConnectPage = ({ children }) => (
   <div className="p-4 pb-36 md:p-6 md:pb-32">{children}</div>
 );
 
-export const PosConnectHeader = ({ title, description, onBack }) => (
+export const PosConnectHeader = ({
+  title,
+  description,
+  onBack,
+  backLabel = 'Back to POS integrations',
+}) => (
   <div className="mb-4 rounded-xl border border-gray-100 bg-white p-5 shadow-lg md:p-6">
     <div className="flex flex-col gap-4 border-b border-gray-200 pb-3 lg:flex-row lg:items-center lg:justify-between">
       <div className="flex-1">
@@ -21,7 +26,7 @@ export const PosConnectHeader = ({ title, description, onBack }) => (
           onClick={onBack}
           className="border-gray-300 hover:!border-orange-400 hover:!text-orange-500"
         >
-          Back to POS integrations
+          {backLabel}
         </Button>
       ) : null}
     </div>
@@ -126,6 +131,17 @@ export const PosConnectAlerts = ({ error, success }) => (
     {error ? <Alert className="mb-4 rounded-lg" type="error" showIcon message={error} /> : null}
     {success ? <Alert className="mb-4 rounded-lg" type="success" showIcon message={success} /> : null}
   </>
+);
+
+export const PosProcessingCard = ({ title, message, detail }) => (
+  <div className="mb-20 rounded-xl border border-orange-100 bg-white p-8 text-center shadow-lg md:p-10">
+    <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-orange-50">
+      <Spin size="large" className="[&_.ant-spin-dot-item]:bg-[#FF6900]" />
+    </div>
+    <h2 className="mb-2 text-xl font-semibold text-gray-900">{title}</h2>
+    <p className="mx-auto mb-3 max-w-xl text-base leading-7 text-gray-600">{message}</p>
+    {detail ? <p className="mx-auto mb-0 max-w-xl text-sm leading-6 text-gray-500">{detail}</p> : null}
+  </div>
 );
 
 export const PosUpgradeCard = ({ onUpgrade }) => (

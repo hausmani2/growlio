@@ -15,7 +15,9 @@ import createSquarePosDetailsSlice from './slices/squarePosDetailsSlice';
 import createSimulationSlice from './slices/simulationSlice';
 import createPosIntegrationsSlice from './slices/posIntegrationsSlice';
 import createToastSlice from './slices/toastSlice';
+import createToastPosDetailsSlice from './slices/toastPosDetailsSlice';
 import createGeniusSlice from './slices/geniusSlice';
+import createGeniusPosDetailsSlice from './slices/geniusPosDetailsSlice';
 import createLocationSlice from './slices/locationSlice';
 import createReportCardSlice from './slices/reportCardSlice';
 import { clearClientSessionStorage } from '../utils/clearClientSession';
@@ -41,7 +43,9 @@ const useStore = create(
         ...createSimulationSlice(set, get),
         ...createPosIntegrationsSlice(set, get),
         ...createToastSlice(set, get),
+        ...createToastPosDetailsSlice(set, get),
         ...createGeniusSlice(set, get),
+        ...createGeniusPosDetailsSlice(set, get),
         ...createLocationSlice(set, get),
         ...createReportCardSlice(set, get),
 

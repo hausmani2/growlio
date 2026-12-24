@@ -14,6 +14,7 @@ import {
 import { createPosSyncWebSocket } from '../services/websocket';
 import { triggerToastSync } from '../services/toastPosApi';
 import { triggerGeniusSync } from '../services/geniusPosApi';
+import { getPosPrimary } from '../services/posPrimaryApi';
 import { shouldUseGeniusSync, shouldUseToastSync } from '../utils/posSyncRouting';
 import {
   getSquareAuthErrorMessage,
@@ -329,7 +330,15 @@ export const usePosSync = ({
     } catch (_) {
       // Keep Square as the default path if Toast status cannot be read.
     }
+    let primaryProvider = null;
+    try {
+      const primaryStatus = await getPosPrimary(restaurantId, locationId);
+      primaryProvider = primaryStatus?.primary_provider || null;
+    } catch (_) {
+      primaryProvider = null;
+    }
     const useToastSync = shouldUseToastSync({
+      primaryProvider,
       squareStatus: useStore.getState().squareStatus,
       squareConnectionData: useStore.getState().squareConnectionData,
       toastConnectionData,
@@ -345,6 +354,7 @@ export const usePosSync = ({
       // Keep Square/Toast as the default path if Genius status cannot be read.
     }
     const useGeniusSync = shouldUseGeniusSync({
+      primaryProvider,
       squareStatus: useStore.getState().squareStatus,
       squareConnectionData: useStore.getState().squareConnectionData,
       toastConnectionData,
@@ -359,11 +369,15 @@ export const usePosSync = ({
               startDate,
               endDate,
               locationId,
+              dates,
+              skipExisting,
             })
           : await triggerGeniusSync(restaurantId, {
               startDate,
               endDate,
               locationId,
+              dates,
+              skipExisting,
             });
         if (!posResult?.success) {
           throw new Error(
