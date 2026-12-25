@@ -26,6 +26,10 @@ import { sanitizeDecimalInput } from '../../../utils/formatUtils';
 import { isSalesReview, reportedSalesAmount } from '../../../utils/salesBasis';
 import PerformanceSectionHeader, { EditActualButton } from './PerformanceSectionHeader';
 import { formatMoney, parseAmount } from '../../../utils/closeDayUtils';
+import {
+  targetStatusForRecordedCost,
+  targetStatusLabel,
+} from '../../../utils/performanceStatus';
 
 const { Title, Text } = Typography;
 
@@ -916,7 +920,7 @@ const CogsTable = ({ selectedDate, weekDays = [], dashboardData = null, refreshD
                    if (totalBudget - totalActual >= 0) return null;
                    return (
                      <Text type="danger" className="text-xs mt-1 block">
-                       Over budget for the week
+                       Needs attention
                      </Text>
                    );
                  })()}
@@ -1123,7 +1127,9 @@ const CogsTable = ({ selectedDate, weekDays = [], dashboardData = null, refreshD
           {
             label: 'COGS left to spend',
             value: formatMoney(Math.max(0, cogsLeft)),
-            hint: cogsLeft < 0 ? `${formatMoney(Math.abs(cogsLeft))} over weekly COGS budget` : 'Under your weekly COGS budget',
+            hint: cogsLeft < 0
+              ? `${targetStatusLabel(targetStatusForRecordedCost(cogsActualTotal, cogsBudgetTotal, 'cogs', { sales: cogsNetSales }))} · ${formatMoney(Math.abs(cogsLeft))} over weekly COGS budget`
+              : targetStatusLabel(targetStatusForRecordedCost(cogsActualTotal, cogsBudgetTotal, 'cogs', { sales: cogsNetSales })),
             tone: cogsLeft < 0 ? 'alert' : 'good',
           },
         ]}

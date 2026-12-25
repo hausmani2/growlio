@@ -1,4 +1,7 @@
-import { apiGet, apiPost, apiPut, apiDelete } from '../../utils/axiosInterceptors';
+import { apiGet, apiGetWithTimeout, apiPost, apiPut, apiDelete } from '../../utils/axiosInterceptors';
+
+// Report Card summary and daily performance often exceed the default 30s locally.
+const REPORT_CARD_TIMEOUT_MS = 90000;
 
 const SALES_INFO_CACHE_MS = 30000;
 const salesInfoFetchCacheByKey = new Map();
@@ -508,7 +511,7 @@ const createSalesInformationSlice = (set, get) => ({
             const apiUrl = `/restaurant_v2/sales-information/summary/?${params.toString()}`;
             
             
-            const response = await apiGet(apiUrl);
+            const response = await apiGetWithTimeout(apiUrl, REPORT_CARD_TIMEOUT_MS);
 
             // A newer date-range click already started — do not overwrite its result.
             if (requestId !== salesInformationSummaryRequestId) {
@@ -576,9 +579,12 @@ const createSalesInformationSlice = (set, get) => ({
                 };
             }
             
-            set(() => ({ 
+            set((state) => ({ 
                 salesInformationSummaryLoading: false, 
-                salesInformationSummaryError: errorMessage
+                salesInformationSummaryError: errorMessage,
+                // Keep the last card for this range if the refresh timed out.
+                salesInformationSummary:
+                    state.salesInformationSummary || state.salesInformationSummaryLastGood || null,
             }));
             
             return { 
@@ -653,7 +659,10 @@ const createSalesInformationSlice = (set, get) => ({
                 })
             );
             
-            const response = await apiGet(`/restaurant_v2/sales-information-daily/summary/?${params.toString()}`);
+            const response = await apiGetWithTimeout(
+                `/restaurant_v2/sales-information-daily/summary/?${params.toString()}`,
+                REPORT_CARD_TIMEOUT_MS
+            );
             
             // Handle response structure
             const responseData = response.data?.data || response.data || [];

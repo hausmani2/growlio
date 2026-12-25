@@ -11,6 +11,14 @@ import {
 import dayjs from 'dayjs';
 import useStore from '../../../../store/store';
 import lioMascot from '../../../../assets/pngs/lio-mascot.png';
+import {
+  TARGET_STATUS,
+  metricHigherIsBetter,
+  targetStatusForMetric,
+  targetStatusForRecordedCost,
+  targetStatusLabel,
+  targetStatusWithDetail,
+} from '../../../../utils/performanceStatus';
 
 const money = (value) => {
   const num = Number(value);
@@ -76,14 +84,16 @@ const formatVariancePct = (percent) => {
   return n.toFixed(1);
 };
 
-const BudgetVarianceBadge = ({ actual, budget, basis, invertColors = false }) => {
+const BudgetVarianceBadge = ({ actual, budget, basis, metric = 'labor', sales }) => {
+  const a = Number(actual);
+  const b = Number(budget);
+  if (![a, b].every(Number.isFinite) || b <= 0) return null;
+  const status = metricHigherIsBetter(metric)
+    ? targetStatusForMetric(a, b, metric, { tolerance: 0.01 })
+    : targetStatusForRecordedCost(a, b, metric, { sales, tolerance: 0.01 });
   const variance = budgetVariance(actual, budget, basis);
-  if (!variance) return null;
-  const pct = formatVariancePct(variance.percent);
-  if (pct == null) return null;
-  const over = variance.over;
-  // Sales: beating budget is good (green). Costs: over budget is bad (red).
-  const positive = invertColors ? over : !over;
+  const pct = variance ? formatVariancePct(variance.percent) : null;
+  const positive = status !== TARGET_STATUS.NEEDS_ATTENTION;
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${
@@ -92,8 +102,10 @@ const BudgetVarianceBadge = ({ actual, budget, basis, invertColors = false }) =>
           : 'bg-red-50 text-red-600'
       }`}
     >
-      <span aria-hidden="true">{over ? '↑' : '↓'}</span>
-      {pct}% {over ? 'over budget' : 'under budget'}
+      {variance ? <span aria-hidden="true">{variance.over ? '↑' : '↓'}</span> : null}
+      {pct
+        ? targetStatusWithDetail(status, `${pct}%`)
+        : targetStatusLabel(status)}
     </span>
   );
 };
@@ -547,7 +559,7 @@ const CashFlowModule = () => {
                       actual={salesAmount}
                       budget={salesBudget}
                       basis={salesBudget}
-                      invertColors
+                      metric="sales"
                     />
                   ) : null
                 }
@@ -563,6 +575,7 @@ const CashFlowModule = () => {
                       actual={setAside}
                       budget={plannedSetAside}
                       basis={salesAmount > 0 ? salesAmount : plannedSetAside}
+                      sales={salesAmount}
                     />
                   ) : null
                 }
@@ -620,6 +633,8 @@ const CashFlowModule = () => {
                         actual={showBudgetVariance ? actualAmount : null}
                         budget={planAmount}
                         basis={salesAmount > 0 ? salesAmount : planAmount}
+                        metric={item.key}
+                        sales={salesAmount}
                       />
                     </div>
                   </div>

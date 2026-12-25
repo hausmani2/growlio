@@ -14,6 +14,12 @@ import {
   pollGrowlioIQStatus,
   runGrowlioIQAnalysis,
 } from '../../services/growlioIqApi';
+import {
+  planStatusFromCostPercent,
+  targetStatusChipClass,
+  targetStatusFromPlan,
+  targetStatusLabel,
+} from '../../utils/performanceStatus';
 import lioMascot from '../../assets/pngs/lio-mascot.png';
 
 const priorityColor = (priority) => {
@@ -46,29 +52,12 @@ const metricLabel = (metric) => {
   return metric || 'Metric';
 };
 
-const statusTone = (status) => {
-  const value = String(status || '').toLowerCase();
-  if (value === 'over' || value === 'behind') return 'error';
-  if (value === 'under' || value === 'on_track') return 'success';
-  return 'warning';
-};
-
 const statusLabel = (status, metric) => {
-  const value = String(status || '').toLowerCase();
-  const key = metricKeyOf(metric);
-  if (value === 'behind') return 'Below Target';
-  if (value === 'over') return key === 'sales' ? 'Above Target' : 'Over Target';
-  if (value === 'under') return key === 'sales' ? 'Below Target' : 'Under Target';
-  if (value === 'on_track') return 'On Track';
-  return 'Needs Attention';
+  return targetStatusLabel(targetStatusFromPlan(status, metricKeyOf(metric)));
 };
 
-const statusChipClass = (status) => {
-  const tone = statusTone(status);
-  if (tone === 'error') return 'bg-red-50 text-red-700 border-red-200';
-  if (tone === 'success') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-  return 'bg-amber-50 text-amber-700 border-amber-200';
-};
+const statusChipClass = (status, metric) =>
+  targetStatusChipClass(targetStatusFromPlan(status, metricKeyOf(metric)));
 
 // Split a LIO action sentence block into numbered steps for compact display.
 const actionSteps = (action) => {
@@ -230,6 +219,7 @@ const KeyFindingsActionPlan = ({
       analysis?.metrics_snapshot?.weekly_recovery_authority?.fixed_cost_outlook ||
       analysis?.metrics_snapshot?.daily_week_progress?.fixed_cost_outlook ||
       {};
+    const reportCard = analysis?.metrics_snapshot?.report_card || {};
 
     const formatMoney = (n) =>
       n == null || Number.isNaN(Number(n))
@@ -260,21 +250,27 @@ const KeyFindingsActionPlan = ({
       const salesNeeded = formatMoney(block.sales_needed_for_target);
       const projected = formatMoney(block.projected_month_sales);
       const projectedPct = formatPct(block.projected_month_pct_of_sales);
+      const reportMetric = key === 'rent' ? reportCard.rent : reportCard.expenses;
+      const statusPct = reportMetric?.percentage ?? block.this_week_pct_of_sales;
+      const statusGoal = reportMetric?.goal ?? block.monthly_target_pct;
+      const weekStatus = Number(reportCard.sales) > 0 || reportMetric?.percentage == null
+        ? planStatusFromCostPercent(statusPct, statusGoal)
+        : 'over';
       let insight = '';
-      if (block.on_track) {
-        insight = `Currently on target for the month.${
-          salesNeeded
-            ? ` Keep monthly sales above ${salesNeeded} to stay at or below ${target}.`
-            : ''
-        }`;
-      } else if (block.points_above_target != null) {
-        insight = `Running ${Number(block.points_above_target).toFixed(1)} points above the monthly target.${
-          salesNeeded && projected
-            ? ` Need about ${salesNeeded} monthly sales (pace projects ${projected}${
-                projectedPct ? ` → ${projectedPct}` : ''
-              }).`
-            : ''
-        }`;
+      if (statusPct == null || statusGoal == null || !(Number(reportCard.sales) > 0) && reportMetric) {
+        insight = 'Needs attention until sales and cost can be compared with the target.';
+      } else if (weekStatus === 'under') {
+        insight = `Report Card is ${formatPct(statusPct)} of sales, better than the ${formatPct(statusGoal)} target.`;
+      } else if (weekStatus === 'on_track') {
+        insight = `Report Card is on target at ${formatPct(statusPct)} of sales.`;
+      } else {
+        insight = `Needs attention: Report Card is ${formatPct(statusPct)} of sales versus the ${formatPct(statusGoal)} target.`;
+      }
+      if (mtdPct) insight += ` Month to date is ${mtdPct} of sales.`;
+      if (weekStatus === 'over' && salesNeeded && projected) {
+        insight += ` Need about ${salesNeeded} monthly sales (pace projects ${projected}${
+          projectedPct ? ` → ${projectedPct}` : ''
+        }).`;
       }
       return {
         this_week: [weekAmt && `${weekAmt} allocated`, weekPct && `${weekPct} of sales`]
@@ -301,7 +297,8 @@ const KeyFindingsActionPlan = ({
       const forecast = formatMoney(block.forecasted_week_sales);
       let insight = '';
       if (block.on_track) {
-        insight = `Food cost is on track for the week based on forecasted sales${
+        const better = remaining > 0.5;
+        insight = `Food cost is ${better ? 'better than target' : 'on target'} for the week based on forecasted sales${
           forecast ? ` (${forecast})` : ''
         }.`;
         if (remainingLabel && remaining > 0.5) {
@@ -310,7 +307,7 @@ const KeyFindingsActionPlan = ({
           }${allowance ? ` (${allowance} allowance)` : ''}.`;
         }
       } else {
-        insight = `Week-to-date food cost is ${formatMoney(
+        insight = `Food cost needs attention: week-to-date food cost is ${formatMoney(
           Math.abs(remaining || 0)
         )} over the weekly allowance based on forecasted sales${
           forecast ? ` (${forecast})` : ''
@@ -329,14 +326,58 @@ const KeyFindingsActionPlan = ({
       };
     };
 
+    const alignFixedCost = (item, metric) => {
+      const key = metric === 'rent' ? 'rent' : 'operating_expenses';
+      const block = outlook?.[key];
+      const reportMetric = metric === 'rent' ? reportCard.rent : reportCard.expenses;
+      if (!block && !reportMetric) return item;
+      const percentage = reportMetric?.percentage ?? block?.this_week_pct_of_sales;
+      const goal = reportMetric?.goal ?? block?.monthly_target_pct;
+      const status = Number(reportCard.sales) > 0
+        ? planStatusFromCostPercent(percentage, goal)
+        : 'over';
+      const period_outlook = item.period_outlook?.this_week || item.period_outlook?.month_to_date
+        ? item.period_outlook
+        : buildPeriodOutlook(metric);
+      const rebuilt = buildPeriodOutlook(metric);
+      return {
+        ...item,
+        status,
+        title: `${metricLabel(metric)}: ${targetStatusLabel(targetStatusFromPlan(status, metric))}`,
+        period_outlook: rebuilt
+          ? { ...(period_outlook || {}), insight: rebuilt.insight }
+          : period_outlook,
+        action: status === 'over'
+          ? 'Bring this period back to the Report Card target. Sales are the main lever, and extra operating spend should wait.'
+          : item.action,
+        daily_target: '',
+      };
+    };
+
     const enrich = (items) =>
       (items || []).map((item) => {
         const metric = String(item?.metric || '').toLowerCase();
         if (metric === 'cogs' || metric === 'food_cost' || metric === 'food') {
-          if (item.period_outlook?.this_week || item.period_outlook?.month_to_date) {
-            return { ...item, daily_target: '' };
+          const block =
+            analysis?.metrics_snapshot?.weekly_recovery_authority?.cogs_outlook ||
+            analysis?.metrics_snapshot?.daily_week_progress?.cogs_outlook;
+          const missing =
+            Number(block?.week_to_date_sales) > 0 && Number(block?.week_to_date_cogs) === 0;
+          const period_outlook = item.period_outlook?.this_week || item.period_outlook?.month_to_date
+            ? item.period_outlook
+            : buildCogsWeekOutlook();
+          if (missing) {
+            return {
+              ...item,
+              status: 'over',
+              title: 'Food Cost: Needs attention',
+              finding: 'Food cost needs attention: food cost is $0 for a week that has sales, so it has not been entered yet.',
+              period_outlook: period_outlook
+                ? { ...period_outlook, insight: 'Food cost needs attention: food cost is $0 for a week that has sales, so it has not been entered yet.' }
+                : period_outlook,
+              daily_target: '',
+            };
           }
-          const period_outlook = buildCogsWeekOutlook();
           return period_outlook ? { ...item, period_outlook, daily_target: '' } : item;
         }
         if (
@@ -347,11 +388,7 @@ const KeyFindingsActionPlan = ({
         ) {
           return item;
         }
-        if (item.period_outlook?.this_week || item.period_outlook?.month_to_date) {
-          return item;
-        }
-        const period_outlook = buildPeriodOutlook(metric);
-        return period_outlook ? { ...item, period_outlook, daily_target: '' } : item;
+        return alignFixedCost(item, metricKeyOf(metric));
       });
 
     const filterRent = (items) => {
@@ -521,7 +558,7 @@ const KeyFindingsActionPlan = ({
                             {metricLabel(item.metric)}
                           </span>
                           <span
-                            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusChipClass(item.status)}`}
+                            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusChipClass(item.status, item.metric)}`}
                           >
                             {statusLabel(item.status, item.metric)}
                           </span>

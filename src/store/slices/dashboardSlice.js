@@ -1,4 +1,6 @@
-import { apiGet, apiPost } from "../../utils/axiosInterceptors";
+import { apiGet, apiGetWithTimeout, apiPost } from "../../utils/axiosInterceptors";
+
+const DASHBOARD_TIMEOUT_MS = 90000;
 import dayjs from 'dayjs';
 import { assertLaborOrCogsAllowedBySales } from "../../utils/salesEnteredGate";
 import {
@@ -121,7 +123,7 @@ const createDashboardSlice = (set, get) => {
                 }
                 
                 
-                const response = await apiGet(url);
+                const response = await apiGetWithTimeout(url, DASHBOARD_TIMEOUT_MS);
                 
                 
                 const activeLocationId = await get().getSelectedLocationId?.();

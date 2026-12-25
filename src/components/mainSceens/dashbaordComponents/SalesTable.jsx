@@ -33,6 +33,10 @@ import {
 } from '../../../utils/dayCloseGuard';
 import { getNextIncompleteSetupRoute } from '../../../utils/onboardingUtils';
 import { roundToCents, sanitizeDecimalInput } from '../../../utils/formatUtils';
+import {
+  targetStatusForMetric,
+  targetStatusLabel,
+} from '../../../utils/performanceStatus';
 import { closeOutDayNetSales, daySalesBreakdownParts, posUnallocatedAmount, salesBasisNote, weekHasPosUnallocated } from '../../../utils/salesBasis';
 import PerformanceSectionHeader, { EditActualButton } from './PerformanceSectionHeader';
 import { formatMoney, parseAmount } from '../../../utils/closeDayUtils';
@@ -2964,8 +2968,12 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
           },
           {
             label: 'Sales vs budget',
-            value: salesBudgetTotal <= 0 ? '—' : `${formatMoney(Math.abs(salesShort))} ${salesShort > 0.009 ? 'short' : salesShort < -0.009 ? 'above' : 'on budget'}`,
-            hint: salesBudgetTotal > 0 ? `${Math.abs((salesShort / salesBudgetTotal) * 100).toFixed(1)}% ${salesShort > 0.009 ? 'below' : salesShort < -0.009 ? 'above' : 'of'} weekly goal` : 'Set a weekly sales budget',
+            value: salesBudgetTotal <= 0
+              ? '—'
+              : targetStatusLabel(targetStatusForMetric(salesActualTotal, salesBudgetTotal, 'sales')),
+            hint: salesBudgetTotal > 0
+              ? `${formatMoney(Math.abs(salesShort))} · ${Math.abs((salesShort / salesBudgetTotal) * 100).toFixed(1)}% ${salesShort > 0.009 ? 'below' : salesShort < -0.009 ? 'above' : 'of'} weekly goal`
+              : 'Set a weekly sales budget',
             tone: salesShort > 0.009 ? 'emphasis' : salesShort < -0.009 ? 'good' : 'default',
           },
         ]}

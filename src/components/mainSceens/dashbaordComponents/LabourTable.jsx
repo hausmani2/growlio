@@ -25,6 +25,10 @@ import {
 import { sanitizeDecimalInput } from '../../../utils/formatUtils';
 import PerformanceSectionHeader, { EditActualButton } from './PerformanceSectionHeader';
 import { formatHours, formatMoney, parseAmount } from '../../../utils/closeDayUtils';
+import {
+  targetStatusForRecordedCost,
+  targetStatusLabel,
+} from '../../../utils/performanceStatus';
 import { reportedSalesAmount } from '../../../utils/salesBasis';
 
 const { Title, Text } = Typography;
@@ -1073,7 +1077,7 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
                   if (totalBudgetLabor - totalActualLabor >= 0) return null;
                   return (
                     <Text type="danger" className="text-xs mt-1 block">
-                      Over budget for the week
+                      Needs attention
                     </Text>
                   );
                 })()}
@@ -1430,7 +1434,9 @@ const LabourTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [],
           {
             label: 'Labor left to spend',
             value: formatMoney(Math.max(0, laborLeft)),
-            hint: laborLeft < 0 ? `${formatMoney(Math.abs(laborLeft))} over weekly budget` : 'Under your weekly labor budget',
+            hint: laborLeft < 0
+              ? `${targetStatusLabel(targetStatusForRecordedCost(laborDollarsActual, laborDollarsBudget, 'labor', { sales: weekNetSales }))} · ${formatMoney(Math.abs(laborLeft))} over weekly budget`
+              : targetStatusLabel(targetStatusForRecordedCost(laborDollarsActual, laborDollarsBudget, 'labor', { sales: weekNetSales })),
             tone: laborLeft < 0 ? 'alert' : 'good',
           },
         ]}

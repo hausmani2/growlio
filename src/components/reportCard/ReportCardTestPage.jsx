@@ -198,22 +198,22 @@ const ReportCardPage = () => {
     labor: {
       value: Number(apiSummary?.labour?.percentage) || Number(apiSummary?.labor?.percentage) || 0,
       amount: Number(apiSummary?.labour?.value) || Number(apiSummary?.labor?.value) || 0,
-      deltaPct: 0, // API doesn't provide delta, calculate if needed
+      deltaPct: apiSummary?.labour?.percentage ?? apiSummary?.labor?.percentage ?? null,
     },
     cogs: {
       value: Number(apiSummary?.cogs?.percentage) || 0,
       amount: Number(apiSummary?.cogs?.value) || 0,
-      deltaPct: 0,
+      deltaPct: apiSummary?.cogs?.percentage ?? null,
     },
     rent: {
       value: Number(apiSummary?.rent?.percentage) || 0,
       amount: Number(apiSummary?.rent?.value) || 0,
-      deltaPct: 0,
+      deltaPct: apiSummary?.rent?.percentage ?? null,
     },
     operatingExpenses: {
       value: Number(apiSummary?.expenses?.percentage) || 0,
       amount: Number(apiSummary?.expenses?.value) || 0,
-      deltaPct: 0,
+      deltaPct: apiSummary?.expenses?.percentage ?? null,
     },
   };
   

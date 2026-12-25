@@ -76,6 +76,7 @@ const ReportCardPage = () => {
     salesInformationSummaryLastGood,
     salesInformationSummaryLoading,
     salesInformationSummaryError,
+    activeReportCardRange,
     getRestaurantOnboarding,
     restaurantOnboardingData,
     restaurantOnboardingDataTimestamp
@@ -85,14 +86,23 @@ const ReportCardPage = () => {
   const hasFetchedRef = useRef(false); // Prevent multiple API calls
   const hasFetchedOnboardingRef = useRef(false); // Prevent multiple onboarding API calls
   
-  // While a new range is loading, keep showing the last good card instead of
-  // flashing zeros from a prior "Insufficient Data" response.
-  const summaryData =
-    salesInformationSummaryLoading &&
-    salesInformationSummaryLastGood &&
-    (salesInformationSummary?.message === 'Insufficient Data' ||
-      salesInformationSummary?.error === 'Insufficient Data' ||
-      salesInformationSummaryError === 'Insufficient Data')
+  const visibleRangeStart = dateRange?.[0]?.format?.("YYYY-MM-DD");
+  const visibleRangeEnd = dateRange?.[1]?.format?.("YYYY-MM-DD");
+  const summaryMatchesVisibleRange =
+    Boolean(visibleRangeStart && visibleRangeEnd) &&
+    activeReportCardRange?.start === visibleRangeStart &&
+    activeReportCardRange?.end === visibleRangeEnd;
+
+  // While a new range is loading, keep showing the last good card for that same
+  // range instead of flashing zeros from a prior "Insufficient Data" response.
+  // A persisted summary from another date range must not be shown as this period.
+  const summaryData = !summaryMatchesVisibleRange
+    ? null
+    : salesInformationSummaryLoading &&
+        salesInformationSummaryLastGood &&
+        (salesInformationSummary?.message === 'Insufficient Data' ||
+          salesInformationSummary?.error === 'Insufficient Data' ||
+          salesInformationSummaryError === 'Insufficient Data')
       ? salesInformationSummaryLastGood
       : salesInformationSummary;
 
@@ -215,14 +225,11 @@ const ReportCardPage = () => {
         return;
       }
       
-      // Fetch sales information summary with initial date range
+      // Always load the visible range. A persisted card from another period
+      // must not block the refresh.
       if (!hasFetchedRef.current) {
-        if (!summaryData && !salesInformationSummaryLoading) {
-          hasFetchedRef.current = true;
-          await fetchSummaryData(dateRange[0], dateRange[1]);
-        } else if (summaryData) {
-          hasFetchedRef.current = true;
-        }
+        hasFetchedRef.current = true;
+        await fetchSummaryData(dateRange[0], dateRange[1]);
       }
     };
 
@@ -236,7 +243,7 @@ const ReportCardPage = () => {
       fetchSummaryData(dateRange[0], dateRange[1]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateRange]);
+  }, [dateRange, restaurantOnboardingData, activeRestaurantId, selectedLocationId]);
 
   // If the selected range has no daily sales yet (common right after signup when
   // the UI was on Current Week), fall back once to Last Month where free-score
@@ -320,30 +327,42 @@ const ReportCardPage = () => {
   // Note: percentage prop in MiniGauge is actually the score, deltaPct prop is the percentage
   const rentSummary = apiSummary?.rent;
   const opexSummary = apiSummary?.expenses;
+  const optionalNumber = (value) => {
+    if (value === null || value === undefined || value === "") return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  };
+  const metricAmount = (...values) => {
+    for (const value of values) {
+      const number = optionalNumber(value);
+      if (number !== null) return number;
+    }
+    return hasError ? null : 0;
+  };
   const metrics = {
     labor: {
-      value: Number(apiSummary?.labour?.value) || Number(apiSummary?.labor?.value) || 0,
-      percentage: Number(apiSummary?.labour?.score) || Number(apiSummary?.labor?.score) || 0, // score goes to percentage prop
-      amount: Number(apiSummary?.labour?.value) || Number(apiSummary?.labor?.value) || 0,
-      deltaPct: Number(apiSummary?.labour?.percentage) || Number(apiSummary?.labor?.percentage) || 0, // percentage goes to deltaPct prop
+      value: metricAmount(apiSummary?.labour?.value, apiSummary?.labor?.value),
+      percentage: metricAmount(apiSummary?.labour?.score, apiSummary?.labor?.score), // score goes to percentage prop
+      amount: metricAmount(apiSummary?.labour?.value, apiSummary?.labor?.value),
+      deltaPct: hasError ? null : optionalNumber(apiSummary?.labour?.percentage ?? apiSummary?.labor?.percentage), // percentage goes to deltaPct prop
     },
     cogs: {
-      value: Number(apiSummary?.cogs?.value) || 0,
-      percentage: Number(apiSummary?.cogs?.score) || 0, // score goes to percentage prop
-      amount: Number(apiSummary?.cogs?.value) || 0,
-      deltaPct: Number(apiSummary?.cogs?.percentage) || 0, // percentage goes to deltaPct prop
+      value: metricAmount(apiSummary?.cogs?.value),
+      percentage: metricAmount(apiSummary?.cogs?.score), // score goes to percentage prop
+      amount: metricAmount(apiSummary?.cogs?.value),
+      deltaPct: hasError ? null : optionalNumber(apiSummary?.cogs?.percentage), // percentage goes to deltaPct prop
     },
     rent: {
-      value: Number(rentSummary?.value) || 0,
-      percentage: Number(rentSummary?.score) || 0,
-      amount: Number(rentSummary?.value) || 0,
-      deltaPct: Number(rentSummary?.percentage) || 0,
+      value: metricAmount(rentSummary?.value),
+      percentage: metricAmount(rentSummary?.score),
+      amount: metricAmount(rentSummary?.value),
+      deltaPct: hasError ? null : optionalNumber(rentSummary?.percentage),
     },
     operatingExpenses: {
-      value: Number(opexSummary?.value) || 0,
-      percentage: Number(opexSummary?.score) || 0,
-      amount: Number(opexSummary?.value) || 0,
-      deltaPct: Number(opexSummary?.percentage) || 0,
+      value: metricAmount(opexSummary?.value),
+      percentage: metricAmount(opexSummary?.score),
+      amount: metricAmount(opexSummary?.value),
+      deltaPct: hasError ? null : optionalNumber(opexSummary?.percentage),
     },
   };
   
@@ -396,8 +415,7 @@ const ReportCardPage = () => {
   }, []);
 
   const showInitialLoading =
-    salesInformationSummaryLoading &&
-    !summaryData &&
+    !summaryMatchesVisibleRange &&
     !salesInformationSummaryError;
 
   // Keep hooks execution order stable across renders.

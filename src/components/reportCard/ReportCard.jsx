@@ -21,6 +21,13 @@ import {
 import useStore from "../../store/store";
 import TooltipIcon from "../common/TooltipIcon";
 import useTooltips from "../../utils/useTooltips";
+import {
+  costResultIsComplete,
+  finiteNumber,
+  targetStatusChipClass,
+  targetStatusForCostPercent,
+  targetStatusLabel,
+} from "../../utils/performanceStatus";
 
 const { RangePicker } = DatePicker;
 
@@ -227,34 +234,37 @@ const getMetricTooltipText = (tooltipsMap, metricKey) => {
   );
 };
 
-const MiniGauge = ({ label, metricKey, tooltipsMap, goal, value, amount, deltaPct, percentage }) => {
+const MiniGauge = ({ label, metricKey, tooltipsMap, goal, value, amount, deltaPct, percentage, sales }) => {
   // percentage prop is actually the score value
   const scoreValue = percentage !== undefined && percentage !== null 
     ? clamp(Number(percentage) || 0, 0, 100)
     : null;
   
   // deltaPct prop is actually the percentage value
-  const percentageValue = deltaPct !== undefined && deltaPct !== null
-    ? clamp(Number(deltaPct) || 0, 0, 100)
-    : clamp(Number(value) || 0, 0, 100);
+  const rawPercentage = finiteNumber(deltaPct !== undefined && deltaPct !== null ? deltaPct : value);
+  const percentageValue = rawPercentage === null ? 0 : clamp(rawPercentage, 0, 100);
+  const complete = costResultIsComplete({
+    sales,
+    actual: amount,
+    metric: metricKey || label,
+    score: scoreValue,
+  }) && rawPercentage !== null;
   
   const g = clamp(Number(goal) || 0, 0, 100);
-  const color = getColor(percentageValue, g);
+  const color = complete ? getColor(percentageValue, g) : "#9ca3af";
 
-  // Variance against target, expressed in percentage points of sales
-  // (e.g. labor 33% vs. target 30% => "3% over target").
-  const variancePts = Math.round((percentageValue - g) * 10) / 10;
   const varianceChip = useMemo(() => {
-    if (!Number.isFinite(variancePts) || Math.abs(variancePts) < 0.05) {
-      return { text: "On target", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" };
-    }
-    const abs = Math.abs(variancePts);
-    const shown = Number.isInteger(abs) ? abs : abs.toFixed(1);
-    if (variancePts > 0) {
-      return { text: `${shown}% over target`, cls: "bg-red-50 text-red-700 border-red-200" };
-    }
-    return { text: `${shown}% under target`, cls: "bg-emerald-50 text-emerald-700 border-emerald-200" };
-  }, [variancePts]);
+    const status = targetStatusForCostPercent(rawPercentage, g, metricKey || label, {
+      sales,
+      amount,
+      score: scoreValue,
+      tolerance: 0.05,
+    });
+    return {
+      text: targetStatusLabel(status),
+      cls: targetStatusChipClass(status),
+    };
+  }, [amount, g, label, metricKey, rawPercentage, sales, scoreValue]);
 
   // Use percentage for the progress bar visualization
   const data = useMemo(() => [{ name: label, value: percentageValue, fill: color }], [label, percentageValue, color]);
@@ -284,7 +294,7 @@ const MiniGauge = ({ label, metricKey, tooltipsMap, goal, value, amount, deltaPc
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           {/* Center: actual % of sales */}
           <div className="text-3xl font-extrabold text-gray-900 tabular-nums leading-none">
-            {Math.round(percentageValue)}<span className="text-sm text-gray-500 font-semibold">%</span>
+            {complete ? Math.round(percentageValue) : "—"}<span className="text-sm text-gray-500 font-semibold">{complete ? "%" : ""}</span>
           </div>
           {/* Dollar amount for the period */}
           <div className="text-xs text-gray-700 font-semibold mt-1">
@@ -730,6 +740,7 @@ const ReportCard = ({
               percentage={metrics.labor?.percentage}
               amount={metrics.labor?.amount}
               deltaPct={metrics.labor?.deltaPct}
+              sales={summary?.sales}
             />
             <MiniGauge
               label="COGS"
@@ -740,6 +751,7 @@ const ReportCard = ({
               percentage={metrics.cogs?.percentage}
               amount={metrics.cogs?.amount}
               deltaPct={metrics.cogs?.deltaPct}
+              sales={summary?.sales}
             />
             <MiniGauge
               label="Rent"
@@ -750,6 +762,7 @@ const ReportCard = ({
               percentage={metrics.rent?.percentage}
               amount={metrics.rent?.amount}
               deltaPct={metrics.rent?.deltaPct}
+              sales={summary?.sales}
             />
             <MiniGauge
               label="Operating Expenses"
@@ -760,6 +773,7 @@ const ReportCard = ({
               percentage={metrics.operatingExpenses?.percentage}
               amount={metrics.operatingExpenses?.amount}
               deltaPct={metrics.operatingExpenses?.deltaPct}
+              sales={summary?.sales}
             />
           </div>
 

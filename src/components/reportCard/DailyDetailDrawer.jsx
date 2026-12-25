@@ -14,6 +14,12 @@ import {
 import dayjs from "dayjs";
 import useStore from "../../store/store";
 import { salesTrendSentence } from "../../utils/dailyPerformanceWeek";
+import {
+  TARGET_STATUS,
+  costResultIsComplete,
+  targetStatusLabel,
+  targetStatusWithDetail,
+} from "../../utils/performanceStatus";
 import lioMascot from "../../assets/pngs/lio-mascot.png";
 
 const WEEKDAYS = [
@@ -69,9 +75,12 @@ const costSnapshot = (label, actual, budget, sales, pct, source) => {
   const amount = Number.isFinite(actualN) ? actualN : null;
   const budgetAmount = Number.isFinite(budgetN) ? budgetN : null;
   const basis = salesN > 0 ? salesN : budgetN;
+  const metric = String(label || "").toLowerCase() === "food" ? "cogs" : String(label || "").toLowerCase();
   let variancePct = null;
   let tone = "neutral";
-  if (
+  if (!costResultIsComplete({ sales: salesN, actual: actualN, metric })) {
+    tone = "over";
+  } else if (
     Number.isFinite(actualN) &&
     Number.isFinite(budgetN) &&
     budgetN > 0 &&
@@ -127,12 +136,20 @@ const CostGaugeTile = ({ row }) => {
   );
   const sourceLabel = row.source === "budget" ? "Budget" : "Actual";
   let chip = "";
-  if (row.variancePct != null && row.tone === "over") {
-    chip = `${row.variancePct.toFixed(1)}% over budget`;
+  if (row.tone === "over" && row.variancePct == null) {
+    chip = targetStatusLabel(TARGET_STATUS.NEEDS_ATTENTION);
+  } else if (row.variancePct != null && row.tone === "over") {
+    chip = targetStatusWithDetail(
+      TARGET_STATUS.NEEDS_ATTENTION,
+      `${row.variancePct.toFixed(1)}%`
+    );
   } else if (row.variancePct != null && row.tone === "under") {
-    chip = `${row.variancePct.toFixed(1)}% under budget`;
+    chip = targetStatusWithDetail(
+      TARGET_STATUS.BETTER_THAN_TARGET,
+      `${row.variancePct.toFixed(1)}%`
+    );
   } else if (row.tone === "ok") {
-    chip = "On budget";
+    chip = targetStatusLabel(TARGET_STATUS.ON_TARGET);
   }
   return (
     <div className="rounded-xl border border-gray-100 bg-white px-2 py-2 flex flex-col items-center min-w-0">
@@ -323,9 +340,13 @@ const DailyDetailDrawer = ({ open, day, goals, onClose, onViewPlan }) => {
       return kind;
     }
     const outcome = profit < 0 ? `lost ${money(Math.abs(profit))}` : `made ${money(profit)}`;
-    const overs = costs.filter((row) => row.tone === "over" && row.diff != null);
+    const incomplete = costs.filter((row) => row.tone === "over" && row.variancePct == null);
+    const overs = costs.filter((row) => row.tone === "over" && row.diff != null && row.variancePct != null);
+    if (incomplete.length) {
+      return `${weekdayName} sold ${money(sales)} and ${outcome}. Some costs still need to be entered before they can be checked against target.`;
+    }
     if (!overs.length) {
-      return `${weekdayName} sold ${money(sales)} and ${outcome}. Costs stayed at or under budget.`;
+      return `${weekdayName} sold ${money(sales)} and ${outcome}. Costs stayed on target or better than target.`;
     }
     const details = overs
       .map((row) => `${row.label.toLowerCase()} was ${money(Math.abs(row.diff))} over budget`)
@@ -455,7 +476,7 @@ const DailyDetailDrawer = ({ open, day, goals, onClose, onViewPlan }) => {
       steps.push(`Keep this ${weekdayName}: ${money(sales)} in sales and ${result}.`);
       if (held.length) {
         steps.push(
-          `${held.map(describeHeld).join(", ")} stayed at or under budget — repeat the same staffing and purchasing.`
+          `${held.map(describeHeld).join(", ")} stayed on target or better than target — repeat the same staffing and purchasing.`
         );
       }
     } else {

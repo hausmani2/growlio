@@ -23,6 +23,15 @@ import {
   roundToCents,
   sumOpenDayValues,
 } from '../../../utils/closeDayUtils';
+import {
+  TARGET_STATUS,
+  costResultIsComplete,
+  metricHigherIsBetter,
+  targetStatusForMetric,
+  targetStatusForRecordedCost,
+  targetStatusLabel,
+  targetStatusWithDetail,
+} from '../../../utils/performanceStatus';
 
 const emptyForm = {
   instore: '',
@@ -35,22 +44,69 @@ const emptyForm = {
   providers: {},
 };
 
-const varianceBadge = (delta, { higherIsBetter = true } = {}) => {
-  const abs = Math.abs(delta);
-  if (abs < 0.01) {
+const statusBadgeClass = (status) =>
+  status === TARGET_STATUS.NEEDS_ATTENTION
+    ? 'text-red-700 bg-red-50'
+    : 'text-emerald-700 bg-emerald-50';
+
+const metricStatus = (actual, target, metric, sales) => {
+  if (metricHigherIsBetter(metric)) {
+    return targetStatusForMetric(actual, target, metric, { tolerance: 0.01 });
+  }
+  return targetStatusForRecordedCost(actual, target, metric, { sales, tolerance: 0.01 });
+};
+
+const vsStatusText = (actual, target, metric, detail, sales) => {
+  const status = metricStatus(actual, target, metric, sales);
+  if (!metricHigherIsBetter(metric) && !costResultIsComplete({ sales, actual, metric })) {
+    return targetStatusLabel(status);
+  }
+  if (status === TARGET_STATUS.ON_TARGET) return targetStatusLabel(status);
+  return targetStatusWithDetail(status, detail);
+};
+
+const amountStatusBadge = (actual, target, metric, sales) => {
+  if (!(Number(target) > 0)) return null;
+  const status = metricStatus(actual, target, metric, sales);
+  const higherIsBetter = metricHigherIsBetter(metric);
+  let detail = '';
+  const incompleteCost = !higherIsBetter && !costResultIsComplete({ sales, actual, metric });
+  if (status !== TARGET_STATUS.ON_TARGET && !incompleteCost) {
+    if (higherIsBetter) {
+      detail =
+        actual < target
+          ? `${formatMoney(target - actual)} below budget`
+          : `${formatMoney(actual - target)} above budget`;
+    } else {
+      detail =
+        actual > target
+          ? `${formatMoney(actual - target)} over budget`
+          : `${formatMoney(target - actual)} left to spend`;
+    }
+  }
+  return {
+    text: targetStatusWithDetail(status, detail),
+    className: statusBadgeClass(status),
+  };
+};
+
+const profitStatusBadge = (actual, projected) => {
+  const status = metricStatus(actual, projected, 'profit');
+  if (Math.abs(projected - actual) < 0.01) {
     return {
-      text: higherIsBetter ? 'On projection' : 'On budget',
-      className: 'text-emerald-700 bg-emerald-50',
+      text: targetStatusLabel(TARGET_STATUS.ON_TARGET),
+      className: statusBadgeClass(TARGET_STATUS.ON_TARGET),
     };
   }
-  if (higherIsBetter) {
-    return delta > 0
-      ? { text: `${formatMoney(delta)} under projection`, className: 'text-red-700 bg-red-50' }
-      : { text: `${formatMoney(abs)} over projection`, className: 'text-emerald-700 bg-emerald-50' };
-  }
-  return delta < 0
-    ? { text: `${formatMoney(abs)} over budget`, className: 'text-red-700 bg-red-50' }
-    : { text: `${formatMoney(delta)} left to spend`, className: 'text-emerald-700 bg-emerald-50' };
+  return {
+    text: targetStatusWithDetail(
+      status,
+      actual < projected
+        ? `${formatMoney(projected - actual)} under projection`
+        : `${formatMoney(actual - projected)} over projection`
+    ),
+    className: statusBadgeClass(status),
+  };
 };
 
 const CATEGORY_STYLES = {
@@ -245,8 +301,6 @@ const CloseDayOverview = ({
   const salesAvg = salesTickets > 0
     ? salesActual / salesTickets
     : parseAmount(dashboardData?.['Sales Performance']?.average_daily_ticket);
-  const salesShort = salesBudget - salesActual;
-
   const cogsBudget = parseAmount(dashboardData?.['COGS Performance']?.cogs_budget);
   const cogsActual = hasDailyEntries
     ? sumOpenDayValues(days, (day) => day.cogs.cogs_actual)
@@ -311,11 +365,14 @@ const CloseDayOverview = ({
               : 'default',
         vs: daySalesBudget <= 0
           ? null
-          : daySalesShort > 0.009
-            ? `${formatMoney(daySalesShort)} below budget`
-            : daySalesShort < -0.009
-              ? `${formatMoney(Math.abs(daySalesShort))} above budget`
-              : 'On budget',
+          : vsStatusText(
+              daySalesActual,
+              daySalesBudget,
+              'sales',
+              daySalesShort > 0
+                ? `${formatMoney(daySalesShort)} below budget`
+                : `${formatMoney(Math.abs(daySalesShort))} above budget`
+            ),
         tickets: dayTickets,
         avg: dayAvg,
       },
@@ -331,9 +388,15 @@ const CloseDayOverview = ({
             : 'good',
         vs: dayCogsBudget <= 0
           ? null
-          : dayCogsLeft < 0
-            ? `${formatMoney(Math.abs(dayCogsLeft))} over budget`
-            : `${formatMoney(dayCogsLeft)} left to spend`,
+          : vsStatusText(
+              dayCogsActual,
+              dayCogsBudget,
+              'cogs',
+              dayCogsLeft < 0
+                ? `${formatMoney(Math.abs(dayCogsLeft))} over budget`
+                : `${formatMoney(dayCogsLeft)} left to spend`,
+              daySalesActual
+            ),
       },
       hours: dayHours,
       hourlyRate: dayHours > 0 ? dayLaborActual / dayHours : 0,
@@ -349,9 +412,15 @@ const CloseDayOverview = ({
             : 'good',
         vs: dayLaborBudget <= 0
           ? null
-          : dayLaborLeft < 0
-            ? `${formatMoney(Math.abs(dayLaborLeft))} over budget`
-            : `${formatMoney(Math.max(0, dayLaborLeft))} left to spend`,
+          : vsStatusText(
+              dayLaborActual,
+              dayLaborBudget,
+              'labor',
+              dayLaborLeft < 0
+                ? `${formatMoney(Math.abs(dayLaborLeft))} over budget`
+                : `${formatMoney(Math.max(0, dayLaborLeft))} left to spend`,
+              daySalesActual
+            ),
       },
       profit: {
         value: formatMoney(dayProfitActual),
@@ -363,11 +432,14 @@ const CloseDayOverview = ({
           : dayProfitDelta > 0
             ? 'alert'
             : 'good',
-        vs: Math.abs(dayProfitDelta) < 0.01
-          ? 'On projection'
-          : dayProfitDelta > 0
+        vs: vsStatusText(
+          dayProfitActual,
+          dayProfitProjected,
+          'profit',
+          dayProfitDelta > 0
             ? `${formatMoney(dayProfitDelta)} under projection`
-            : `${formatMoney(Math.abs(dayProfitDelta))} over projection`,
+            : `${formatMoney(Math.abs(dayProfitDelta))} over projection`
+        ),
       },
     };
   }, [currentDay]);
@@ -527,24 +599,10 @@ const CloseDayOverview = ({
     };
   };
 
-  const salesBadgeDisplay = salesBudget <= 0
-    ? null
-    : salesShort > 0.009
-      ? { text: `${formatMoney(salesShort)} below budget`, className: 'text-red-700 bg-red-50' }
-      : salesShort < -0.009
-        ? { text: `${formatMoney(Math.abs(salesShort))} above budget`, className: 'text-emerald-700 bg-emerald-50' }
-        : { text: 'On budget', className: 'text-emerald-700 bg-emerald-50' };
-  const cogsBadgeDisplay = cogsBudget <= 0
-    ? null
-    : cogsLeft < 0
-      ? { text: `${formatMoney(Math.abs(cogsLeft))} over budget`, className: 'text-red-700 bg-red-50' }
-      : { text: `${formatMoney(cogsLeft)} left to spend`, className: 'text-emerald-700 bg-emerald-50' };
-  const laborBadgeDisplay = laborBudget <= 0
-    ? null
-    : laborLeft < 0
-      ? { text: `${formatMoney(Math.abs(laborLeft))} over budget`, className: 'text-red-700 bg-red-50' }
-      : { text: `${formatMoney(Math.max(0, laborLeft))} left to spend`, className: 'text-emerald-700 bg-emerald-50' };
-  const profitBadgeDisplay = varianceBadge(profitDelta, { higherIsBetter: true });
+  const salesBadgeDisplay = amountStatusBadge(salesActual, salesBudget, 'sales');
+  const cogsBadgeDisplay = amountStatusBadge(cogsActual, cogsBudget, 'cogs', salesActual);
+  const laborBadgeDisplay = amountStatusBadge(laborActual, laborBudget, 'labor', salesActual);
+  const profitBadgeDisplay = profitStatusBadge(profitActual, profitProjected);
 
   return (
     <div className="space-y-4">
