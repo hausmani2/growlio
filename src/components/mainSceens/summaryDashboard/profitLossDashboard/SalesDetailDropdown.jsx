@@ -57,6 +57,10 @@ const SalesDetailDropdown = ({
     salesData.online_order_sales,
     salesData.online_ordering_sales
   );
+  const posUnallocatedSales = getFirstNumeric(
+    salesData.pos_unallocated_sales,
+    salesData.actual_sales_pos_unallocated
+  );
   
   // Handle third party sales using utility functions with percentage support
   // Check if third-party sales data is nested or at root level
@@ -261,6 +265,16 @@ const SalesDetailDropdown = ({
                 </div>
                 <Text className="text-xs font-semibold">{formatValue(onlineSales, 'online_sales')}</Text>
               </div>
+
+              {posUnallocatedSales > 0 && (
+                <div className={`flex items-center justify-between p-2 ${expandedInnerCardBg} rounded border ${expandedInnerCardBorder}`}>
+                  <div className="flex items-center gap-2">
+                    <MobileOutlined className="text-gray-600 text-xs" />
+                    <Text className="text-xs font-medium text-gray-700">POS:</Text>
+                  </div>
+                  <Text className="text-xs font-semibold">{formatValue(posUnallocatedSales, 'pos_unallocated_sales')}</Text>
+                </div>
+              )}
 
               {/* Third Party Sales - Professional Display */}
               {thirdPartyProviders.length > 0 && (

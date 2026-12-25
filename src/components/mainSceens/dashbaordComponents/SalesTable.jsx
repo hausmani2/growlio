@@ -33,7 +33,7 @@ import {
 } from '../../../utils/dayCloseGuard';
 import { getNextIncompleteSetupRoute } from '../../../utils/onboardingUtils';
 import { roundToCents, sanitizeDecimalInput } from '../../../utils/formatUtils';
-import { closeOutDayNetSales, daySalesBreakdownParts, salesBasisNote } from '../../../utils/salesBasis';
+import { closeOutDayNetSales, daySalesBreakdownParts, posUnallocatedAmount, salesBasisNote, weekHasPosUnallocated } from '../../../utils/salesBasis';
 import PerformanceSectionHeader, { EditActualButton } from './PerformanceSectionHeader';
 import { formatMoney, parseAmount } from '../../../utils/closeDayUtils';
 const { Title, Text } = Typography;
@@ -441,6 +441,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
     actualSalesInStore: 0,
     actualSalesAppOnline: 0,
     actualSalesOnline: 0,
+    actualSalesPosUnallocated: 0,
     netSalesActual: 0,
     actualVsBudgetSales: 0,
     dailyTickets: 0,
@@ -454,6 +455,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
     actualSalesInStore: 0,
     actualSalesAppOnline: 0,
     actualSalesOnline: 0,
+    actualSalesPosUnallocated: 0,
     netSalesActual: 0,
     actualVsBudgetSales: 0,
     dailyTickets: 0,
@@ -525,6 +527,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         actualSalesInStore: 0,
         actualSalesAppOnline: 0,
         actualSalesOnline: 0,
+    actualSalesPosUnallocated: 0,
         netSalesActual: 0,
         actualVsBudgetSales: 0,
         dailyTickets: 0,
@@ -535,6 +538,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         actualSalesInStore: 0,
         actualSalesAppOnline: 0,
         actualSalesOnline: 0,
+    actualSalesPosUnallocated: 0,
         netSalesActual: 0,
         actualVsBudgetSales: 0,
         dailyTickets: 0,
@@ -738,6 +742,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         const actualSalesInStore = parseFloat(day.actualSalesInStore) || 0;
         const actualSalesAppOnline = parseFloat(day.actualSalesAppOnline) || 0;
         const actualSalesOnline = parseFloat(day.actualSalesOnline) || 0;
+        const actualSalesPosUnallocated = posUnallocatedAmount(day);
         const dailyTickets = ensureWholeNumberTickets(day.dailyTickets);
         const averageDailyTicket = parseFloat(day.averageDailyTicket) || 0;
 
@@ -753,6 +758,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
           actualSalesInStore === 0 &&
           actualSalesAppOnline === 0 &&
           actualSalesOnline === 0 &&
+          actualSalesPosUnallocated === 0 &&
           dailyTickets === 0 &&
           averageDailyTicket === 0 &&
           allProviderFieldsZero &&
@@ -895,6 +901,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
             actualSalesInStore: 0,
             actualSalesAppOnline: 0,
             actualSalesOnline: 0,
+    actualSalesPosUnallocated: 0,
             dailyTickets: 0,
             averageDailyTicket: 0,
             restaurant_open: shouldDayBeClosed(dayName) ? 0 : 1
@@ -912,6 +919,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
             actual_sales_in_store: roundToCents(weeklyGoals.actualSalesInStore || 0),
             actual_sales_app_online: roundToCents(weeklyGoals.actualSalesAppOnline || 0),
             actual_sales_online: roundToCents(weeklyGoals.actualSalesOnline || 0),
+            actual_sales_pos_unallocated: roundToCents(weeklyGoals.actualSalesPosUnallocated || 0),
             net_sales_actual: roundToCents(weeklyGoals.netSalesActual || 0),
             actual_vs_budget_sales: (() => {
               const wtdVar = computeWtdActualVsBudgetVariance(completeDailyData, providerList);
@@ -934,6 +942,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
               actual_sales_in_store: roundToCents(day.actualSalesInStore),
               actual_sales_app_online: roundToCents(day.actualSalesAppOnline),
               actual_sales_online: roundToCents(day.actualSalesOnline),
+              actual_sales_pos_unallocated: roundToCents(posUnallocatedAmount(day)),
               daily_tickets: ensureWholeNumberTickets(day.dailyTickets),
               average_daily_ticket: Math.round(parseFloat(day.averageDailyTicket) || 0),
               restaurant_open: (() => {
@@ -1034,6 +1043,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         actualSalesInStore: parseFloat(salesPerformance.actual_sales_in_store) || 0,
         actualSalesAppOnline: parseFloat(salesPerformance.actual_sales_app_online) || 0,
         actualSalesOnline: parseFloat(salesPerformance.actual_sales_online) || 0,
+        actualSalesPosUnallocated: parseFloat(salesPerformance.actual_sales_pos_unallocated) || 0,
         netSalesActual: parseFloat(salesPerformance.net_sales_actual) || 0,
         actualVsBudgetSales: parseFloat(salesPerformance.actual_vs_budget_sales) || 0,
         dailyTickets: ensureWholeNumberTickets(salesPerformance.daily_tickets),
@@ -1059,6 +1069,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         actualSalesInStore: entry['Sales Performance']?.actual_sales_in_store || 0,
         actualSalesAppOnline: entry['Sales Performance']?.actual_sales_app_online || 0,
         actualSalesOnline: entry['Sales Performance']?.actual_sales_online || 0,
+        actualSalesPosUnallocated: posUnallocatedAmount(entry['Sales Performance'] || {}),
         actualVsBudgetSales: entry['Sales Performance']?.actual_vs_budget_sales || 0,
         dailyTickets: ensureWholeNumberTickets(entry['Sales Performance']?.daily_tickets),
         averageDailyTicket: entry['Sales Performance']?.average_daily_ticket || 0,
@@ -1120,6 +1131,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
           actualSalesInStore: 0,
           actualSalesAppOnline: 0,
           actualSalesOnline: 0,
+    actualSalesPosUnallocated: 0,
           actualVsBudgetSales: 0,
           dailyTickets: 0,
           averageDailyTicket: 0,
@@ -1180,6 +1192,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         acc.actualSalesInStore += parseFloat(record.actualSalesInStore) || 0;
         acc.actualSalesAppOnline += parseFloat(record.actualSalesAppOnline) || 0;
         acc.actualSalesOnline += parseFloat(record.actualSalesOnline) || 0;
+        acc.actualSalesPosUnallocated += posUnallocatedAmount(record);
         acc.dailyTickets += ensureWholeNumberTickets(record.dailyTickets);
 
         // Add dynamic provider totals
@@ -1195,6 +1208,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         actualSalesInStore: 0,
         actualSalesAppOnline: 0,
         actualSalesOnline: 0,
+    actualSalesPosUnallocated: 0,
         dailyTickets: 0,
         ...providerList.reduce((acc, provider) => {
           const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
@@ -1486,6 +1500,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
           actualSalesInStore: weekData.weeklyTotals.actualSalesInStore || 0,
           actualSalesAppOnline: weekData.weeklyTotals.actualSalesAppOnline || 0,
           actualSalesOnline: weekData.weeklyTotals.actualSalesOnline || 0,
+          actualSalesPosUnallocated: weekData.weeklyTotals.actualSalesPosUnallocated || 0,
           netSalesActual: weekData.weeklyTotals.netSalesActual || 0,
           actualVsBudgetSales: weekData.weeklyTotals.actualVsBudgetSales || 0,
           dailyTickets: weekData.weeklyTotals.dailyTickets || 0,
@@ -1515,7 +1530,13 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         actualSalesInStore: weeklyTotals.actualSalesInStore,
         actualSalesAppOnline: weeklyTotals.actualSalesAppOnline,
         actualSalesOnline: weeklyTotals.actualSalesOnline,
-        netSalesActual: weeklyTotals.netSalesActual || (weeklyTotals.actualSalesInStore + weeklyTotals.actualSalesAppOnline + weeklyTotals.actualSalesOnline),
+        actualSalesPosUnallocated: weeklyTotals.actualSalesPosUnallocated || 0,
+        netSalesActual: weeklyTotals.netSalesActual || (
+          weeklyTotals.actualSalesInStore
+          + weeklyTotals.actualSalesAppOnline
+          + weeklyTotals.actualSalesOnline
+          + (weeklyTotals.actualSalesPosUnallocated || 0)
+        ),
         actualVsBudgetSales: weeklyTotals.actualVsBudgetSales || 0,
         dailyTickets: weeklyTotals.dailyTickets,
         averageDailyTicket: weeklyTotals.averageDailyTicket
@@ -1578,6 +1599,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
             actualSalesInStore: 0,
             actualSalesAppOnline: 0,
             actualSalesOnline: 0,
+    actualSalesPosUnallocated: 0,
             dailyTickets: 0,
             averageDailyTicket: 0,
             restaurant_open: shouldDayBeClosed(dayName) ? 0 : 1
@@ -1598,6 +1620,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
             actual_sales_in_store: roundToCents(finalTotals.actualSalesInStore),
             actual_sales_app_online: roundToCents(finalTotals.actualSalesAppOnline),
             actual_sales_online: roundToCents(finalTotals.actualSalesOnline || 0),
+            actual_sales_pos_unallocated: roundToCents(finalTotals.actualSalesPosUnallocated || 0),
             net_sales_actual: roundToCents(finalTotals.netSalesActual),
             actual_vs_budget_sales: finalTotals.actualVsBudgetSales || 0,
             daily_tickets: finalTotals.dailyTickets || 0,
@@ -1617,6 +1640,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
               actual_sales_in_store: roundToCents(day.actualSalesInStore),
               actual_sales_app_online: roundToCents(day.actualSalesAppOnline),
               actual_sales_online: roundToCents(day.actualSalesOnline),
+              actual_sales_pos_unallocated: roundToCents(posUnallocatedAmount(day)),
               daily_tickets: ensureWholeNumberTickets(day.dailyTickets),
               average_daily_ticket: Math.round(parseFloat(day.averageDailyTicket) || 0),
               restaurant_open: (() => {
@@ -1763,6 +1787,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         actualSalesInStore: 0,
         actualSalesAppOnline: 0,
         actualSalesOnline: 0,
+    actualSalesPosUnallocated: 0,
         dailyTickets: 0,
         averageDailyTicket: 0,
         restaurant_open: shouldBeClosed ? 0 : 1 // Use restaurant goals to set open/closed status
@@ -1988,6 +2013,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         acc.actualSalesInStore += parseFloat(record.actualSalesInStore) || 0;
         acc.actualSalesAppOnline += parseFloat(record.actualSalesAppOnline) || 0;
         acc.actualSalesOnline += parseFloat(record.actualSalesOnline) || 0;
+        acc.actualSalesPosUnallocated += posUnallocatedAmount(record);
         acc.dailyTickets += ensureWholeNumberTickets(record.dailyTickets);
 
         // Add dynamic provider totals
@@ -2003,6 +2029,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
         actualSalesInStore: 0,
         actualSalesAppOnline: 0,
         actualSalesOnline: 0,
+    actualSalesPosUnallocated: 0,
         dailyTickets: 0,
         ...providerList.reduce((acc, provider) => {
           const providerKey = `actualSales${provider.provider_name.replace(/\s+/g, '')}`;
@@ -2232,6 +2259,27 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                   />
                 </div>
               )}
+              {weekHasPosUnallocated(weekFormData.dailyData) && (
+                <div className="w-full">
+                  <Text strong style={{ color: '#434343', fontSize: '13px' }}>Actual Sales - POS</Text>
+                  <Input
+                    type='number'
+                    value={roundToCents(weekFormData.weeklyTotals.actualSalesPosUnallocated || 0)}
+                    prefix="$"
+                    placeholder="0.00"
+                    className="w-full mt-1"
+                    disabled={true}
+                    style={{
+                      backgroundColor: '#e6e6e6',
+                      color: '#1a6fb5',
+                      borderColor: '#bfbfbf',
+                      opacity: 1,
+                      WebkitTextFillColor: '#1a6fb5',
+                      cursor: 'default',
+                    }}
+                  />
+                </div>
+              )}
               <div className="w-full">
                 <Text strong style={{ color: '#434343', fontSize: '13px' }}># Daily Tickets</Text>
                 <Input
@@ -2336,6 +2384,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                   acc.actualSalesInStore += parseFloat(record.actualSalesInStore) || 0;
                   acc.actualSalesAppOnline += parseFloat(record.actualSalesAppOnline) || 0;
                   acc.actualSalesOnline += parseFloat(record.actualSalesOnline) || 0;
+                  acc.actualSalesPosUnallocated += posUnallocatedAmount(record);
                   acc.dailyTickets += ensureWholeNumberTickets(record.dailyTickets);
                   acc.averageDailyTicket += parseFloat(record.averageDailyTicket) || 0;
 
@@ -2352,6 +2401,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                   actualSalesInStore: 0,
                   actualSalesAppOnline: 0,
                   actualSalesOnline: 0,
+    actualSalesPosUnallocated: 0,
                   dailyTickets: 0,
                   averageDailyTicket: 0,
                   ...providerList.reduce((acc, provider) => {
@@ -2420,6 +2470,11 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                     {salesChannelsConfig.online && (
                       <Table.Summary.Cell index={cellIndex++}>
                         <Text strong style={{ color: '#1890ff' }}>${roundToCents(totals.actualSalesOnline)}</Text>
+                      </Table.Summary.Cell>
+                    )}
+                    {weekHasPosUnallocated(pageData) && (
+                      <Table.Summary.Cell index={cellIndex++}>
+                        <Text strong style={{ color: '#1890ff' }}>${roundToCents(totals.actualSalesPosUnallocated)}</Text>
                       </Table.Summary.Cell>
                     )}
                     {/* Dynamic Provider Summary Cells */}
@@ -2642,6 +2697,34 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                     );
                   }
                 }] : []),
+                ...(weekHasPosUnallocated(weekFormData.dailyData) ? [{
+                  title: 'Actual Sales - POS',
+                  dataIndex: 'actualSalesPosUnallocated',
+                  key: 'actualSalesPosUnallocated',
+                  width: 200,
+                  render: (value, record, index) => {
+                    const isFuture = isFutureDate(record.date);
+                    const isDisabled = isDayClosed(record) || isFuture;
+                    return (
+                      <Input
+                        type='text'
+                        inputMode='decimal'
+                        autoComplete='off'
+                        value={value ?? ''}
+                        onChange={(e) => handleDailyDataChange(index, 'actualSalesPosUnallocated', sanitizeDecimalInput(e.target.value), record)}
+                        placeholder="0.00"
+                        className="w-full"
+                        disabled={isDisabled}
+                        readOnly={isFuture}
+                        style={{
+                          opacity: isDisabled ? 0.5 : 1,
+                          cursor: isDisabled ? 'not-allowed' : 'text',
+                          backgroundColor: isFuture ? '#f5f5f5' : 'white'
+                        }}
+                      />
+                    );
+                  }
+                }] : []),
                 // Dynamic Provider Columns
                 ...providerList.map(provider => ({
                   title: `Actual Sales - ${provider.provider_name}`,
@@ -2779,7 +2862,8 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
       parseAmount(day.dailyTickets) > 0 ||
       parseAmount(day.actualSalesInStore) > 0 ||
       parseAmount(day.actualSalesAppOnline) > 0 ||
-      parseAmount(day.actualSalesOnline) > 0
+      parseAmount(day.actualSalesOnline) > 0 ||
+      posUnallocatedAmount(day) > 0
     );
   }).length;
   const salesReviewed = salesDaily.filter((day) => day.day_closed).length;
@@ -2798,6 +2882,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
     ...(salesChannelsConfig.in_store ? [{ label: 'Actual sales · In store', value: formatMoney(weeklyTotals.actualSalesInStore) }] : []),
     ...(salesChannelsConfig.from_app ? [{ label: 'Actual sales · App', value: formatMoney(weeklyTotals.actualSalesAppOnline) }] : []),
     ...(salesChannelsConfig.online ? [{ label: 'Actual sales · Online', value: formatMoney(weeklyTotals.actualSalesOnline) }] : []),
+    ...(weekHasPosUnallocated(salesDaily) ? [{ label: 'Actual sales · POS', value: formatMoney(weeklyTotals.actualSalesPosUnallocated) }] : []),
     ...providerList.map((provider) => ({
       label: `Actual sales · ${provider.provider_name}`,
       value: formatMoney(weeklyTotals[`actualSales${provider.provider_name.replace(/\s+/g, '')}`]),
@@ -2951,6 +3036,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                               acc.actualSalesInStore += parseFloat(record.actualSalesInStore) || 0;
                               acc.actualSalesAppOnline += parseFloat(record.actualSalesAppOnline) || 0;
                               acc.actualSalesOnline += parseFloat(record.actualSalesOnline) || 0;
+                              acc.actualSalesPosUnallocated += posUnallocatedAmount(record);
                               acc.dailyTickets += ensureWholeNumberTickets(record.dailyTickets);
                               acc.averageDailyTicket += parseFloat(record.averageDailyTicket) || 0;
 
@@ -2967,6 +3053,7 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                               actualSalesInStore: 0,
                               actualSalesAppOnline: 0,
                               actualSalesOnline: 0,
+    actualSalesPosUnallocated: 0,
                               dailyTickets: 0,
                               averageDailyTicket: 0,
                               ...providers.reduce((acc, provider) => {
@@ -3033,6 +3120,11 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                                 {salesChannelsConfig.online && (
                                   <Table.Summary.Cell index={cellIndex++}>
                                     <Text strong style={{ color: '#1890ff' }}>${roundToCents(totals.actualSalesOnline)}</Text>
+                                  </Table.Summary.Cell>
+                                )}
+                                {weekHasPosUnallocated(pageData) && (
+                                  <Table.Summary.Cell index={cellIndex++}>
+                                    <Text strong style={{ color: '#1890ff' }}>${roundToCents(totals.actualSalesPosUnallocated)}</Text>
                                   </Table.Summary.Cell>
                                 )}
                                 {/* Dynamic Provider Summary Cells */}
@@ -3158,6 +3250,18 @@ const SalesTable = ({ selectedDate, selectedYear, selectedMonth, weekDays = [], 
                               dataIndex: 'actualSalesOnline',
                               key: 'actualSalesOnline',
                               width: 150,
+                              render: (value, record) => {
+                                if (record.restaurant_open === 0) {
+                                  return <Text style={{ color: '#999', fontStyle: 'italic' }}>CLOSED</Text>;
+                                }
+                                return <Text style={{ backgroundColor: '#f0f8ff', padding: '2px 6px', borderRadius: '3px' }}>${(parseFloat(value) || 0).toFixed(2)}</Text>;
+                              }
+                            }] : []),
+                            ...(weekHasPosUnallocated(week.dailyData) ? [{
+                              title: 'Actual Sales - POS',
+                              dataIndex: 'actualSalesPosUnallocated',
+                              key: 'actualSalesPosUnallocated',
+                              width: 180,
                               render: (value, record) => {
                                 if (record.restaurant_open === 0) {
                                   return <Text style={{ color: '#999', fontStyle: 'italic' }}>CLOSED</Text>;

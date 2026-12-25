@@ -42,6 +42,7 @@ const FORM_SALES_KEYS = [
   'actualSalesInStore',
   'actualSalesAppOnline',
   'actualSalesOnline',
+  'actualSalesPosUnallocated',
   'netSalesActual',
   'dailyTickets',
 ];
@@ -51,6 +52,7 @@ const SAVED_SALES_KEYS = [
   'actual_sales_in_store',
   'actual_sales_app_online',
   'actual_sales_online',
+  'actual_sales_pos_unallocated',
   'net_sales_actual',
   'daily_tickets',
   'sales_actual',

@@ -4,8 +4,10 @@ import {
   daySalesBreakdownParts,
   isSalesReview,
   closeOutDayNetSales,
+  posUnallocatedAmount,
   reportedSalesAmount,
   salesBasisNote,
+  weekHasPosUnallocated,
 } from './salesBasis.js';
 
 describe('sales basis notes', () => {
@@ -65,7 +67,7 @@ describe('sales basis notes', () => {
     );
   });
 
-  it('Close Out uses stored net sales when a POS has no channel split', () => {
+  it('Close Out uses POS unallocated sales when a POS has no channel split', () => {
     assert.equal(
       closeOutDayNetSales(
         {
@@ -73,9 +75,21 @@ describe('sales basis notes', () => {
           actualSalesInStore: 0,
           actualSalesAppOnline: 0,
           actualSalesOnline: 0,
+          actualSalesPosUnallocated: '1803.88',
+          salesBasis: 'net_only',
         },
         { in_store: true, from_app: true, online: true }
       ),
+      1803.88
+    );
+    assert.equal(
+      posUnallocatedAmount({
+        salesBasis: 'net_only',
+        netSalesActual: '1803.88',
+        actualSalesInStore: 0,
+        actualSalesAppOnline: 0,
+        actualSalesOnline: 0,
+      }),
       1803.88
     );
   });
@@ -84,14 +98,44 @@ describe('sales basis notes', () => {
     assert.equal(
       closeOutDayNetSales(
         {
-          netSalesActual: '999.00',
+          netSalesActual: '55.00',
           actualSalesInStore: '40.00',
           actualSalesAppOnline: '10.00',
           actualSalesOnline: '5.00',
+          actualSalesPosUnallocated: 0,
+          salesBasis: 'net',
         },
         { in_store: true, from_app: true, online: true }
       ),
       55
     );
+  });
+
+  it('weekly Close Out total adds POS unallocated without double-counting Square channels', () => {
+    const days = [
+      {
+        salesBasis: 'net',
+        actualSalesInStore: 40,
+        actualSalesAppOnline: 10,
+        actualSalesOnline: 5,
+        actualSalesPosUnallocated: 0,
+        netSalesActual: 55,
+      },
+      {
+        salesBasis: 'net_only',
+        actualSalesInStore: 0,
+        actualSalesAppOnline: 0,
+        actualSalesOnline: 0,
+        actualSalesPosUnallocated: 25,
+        netSalesActual: 25,
+      },
+    ];
+    const weekly = days.reduce(
+      (sum, day) => sum + closeOutDayNetSales(day, { in_store: true, from_app: true, online: true }),
+      0
+    );
+    assert.equal(weekly, 80);
+    assert.equal(weekHasPosUnallocated(days), true);
+    assert.equal(weekHasPosUnallocated([days[0]]), false);
   });
 });

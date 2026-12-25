@@ -43,16 +43,34 @@ export function channelSalesTotal(day, channelsConfig = {}, providers = []) {
       total += amountOf(value);
     });
   }
+  total += posUnallocatedAmount(day);
   return total;
 }
 
+export function posUnallocatedAmount(day) {
+  if (!day) return 0;
+  const stored = amountOf(
+    day.actualSalesPosUnallocated ?? day.actual_sales_pos_unallocated
+  );
+  if (Math.abs(stored) > 0.009) return stored;
+  if (basisOf(day) !== 'net_only') return stored;
+  const channelOnly =
+    amountOf(day.actualSalesInStore ?? day.actual_sales_in_store)
+    + amountOf(day.actualSalesAppOnline ?? day.actual_sales_app_online)
+    + amountOf(day.actualSalesOnline ?? day.actual_sales_online);
+  if (Math.abs(channelOnly) > 0.009) return stored;
+  return amountOf(day.netSalesActual ?? day.net_sales_actual ?? day.reported_sales);
+}
+
+export function weekHasPosUnallocated(days) {
+  return (days || []).some((day) => (
+    Math.abs(posUnallocatedAmount(day)) > 0.009 || basisOf(day) === 'net_only'
+  ));
+}
+
 export function closeOutDayNetSales(day, channelsConfig = {}, providers = []) {
-  const channels = channelSalesTotal(day, channelsConfig, providers);
-  if (Math.abs(channels) > 0.009) return channels;
-  const stored = day?.netSalesActual ?? day?.net_sales_actual ?? day?.reported_sales;
-  if (stored === null || stored === undefined || stored === '') return 0;
-  const amount = parseFloat(stored);
-  return Number.isFinite(amount) ? amount : 0;
+  // Net Sales is always the sum of applicable columns, including POS unallocated.
+  return channelSalesTotal(day, channelsConfig, providers);
 }
 
 export function reportedSalesAmount(sales) {

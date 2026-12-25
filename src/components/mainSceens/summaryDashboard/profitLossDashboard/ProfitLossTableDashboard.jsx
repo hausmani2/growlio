@@ -1513,6 +1513,10 @@ const ProfitLossTableDashboard = ({ dashboardData, dashboardSummaryData, loading
       salesData.online_order_sales,
       salesData.online_ordering_sales
     );
+    const posUnallocatedSales = getFirstNumeric(
+      salesData.pos_unallocated_sales,
+      salesData.actual_sales_pos_unallocated
+    );
     const tickets = parseFloat(salesData.tickets) || 0;
     const avgTicket = parseFloat(salesData.average_ticket) || (tickets > 0 ? salesActual / tickets : 0);
     const amtOverUnder = parseFloat(salesData.sales_amount) || 0;
@@ -1620,6 +1624,21 @@ const ProfitLossTableDashboard = ({ dashboardData, dashboardSummaryData, loading
                   }
                 </span>
               </div>
+
+              {posUnallocatedSales > 0 && (
+                <div className="flex items-center justify-between p-2 bg-gray-50 rounded border border-gray-200">
+                  <div className="flex items-center gap-2">
+                    <span className="text-gray-600 text-xs">🧾</span>
+                    <span className="text-xs font-medium text-gray-700">POS:</span>
+                  </div>
+                  <span className="text-xs font-semibold">
+                    {printFormat === 'percentage'
+                      ? formatPercentage(parseFloat(salesData?.percentage_pos_unallocated_sales || 0))
+                      : formatCurrency(posUnallocatedSales)
+                    }
+                  </span>
+                </div>
+              )}
 
               {/* Third Party Sales - Professional Display */}
               {thirdPartyProviders.length > 0 && (
