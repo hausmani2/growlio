@@ -31,6 +31,23 @@ export const isGeniusMappedForLocation = (geniusConnectionData, locationId) => {
   );
 };
 
+export const primaryPickerProviders = ({
+  connectedProviders = [],
+  squareConnected = false,
+  toastConnected = false,
+  geniusConnected = false,
+} = {}) => {
+  const connected = new Set(
+    (connectedProviders || [])
+      .map((provider) => String(provider || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  if (squareConnected) connected.add('square');
+  if (toastConnected) connected.add('toast');
+  if (geniusConnected) connected.add('genius');
+  return ['square', 'toast', 'genius'].filter((provider) => connected.has(provider));
+};
+
 export const resolvePrimaryPosProvider = ({
   primaryProvider,
   squareStatus,

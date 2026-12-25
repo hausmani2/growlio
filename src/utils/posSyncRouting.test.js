@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isToastMappedForLocation,
+  primaryPickerProviders,
   shouldUseGeniusSync,
   shouldUseToastSync,
 } from './posSyncRouting.js';
@@ -68,6 +69,17 @@ describe('posSyncRouting', () => {
         locationId: 68,
       }),
       false
+    );
+  });
+
+  it('keeps Genius on the primary picker after reconnect even if this location is not mapped yet', () => {
+    assert.deepEqual(
+      primaryPickerProviders({
+        connectedProviders: ['square'],
+        squareConnected: true,
+        geniusConnected: true,
+      }),
+      ['square', 'genius']
     );
   });
 

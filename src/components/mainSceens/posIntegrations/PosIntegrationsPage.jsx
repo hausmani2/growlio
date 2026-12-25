@@ -18,8 +18,14 @@ import {
   isToastIntegration,
   withPosConnectFrom,
 } from '../../../utils/posProviderRouting';
-import { isGeniusMappedForLocation, isToastMappedForLocation } from '../../../utils/posSyncRouting';
+import {
+  isGeniusMappedForLocation,
+  isToastMappedForLocation,
+  primaryPickerProviders,
+} from '../../../utils/posSyncRouting';
 import { getPosPrimary, setPosPrimary } from '../../../services/posPrimaryApi';
+import { mapGeniusLocation } from '../../../services/geniusPosApi';
+import { mapToastLocation } from '../../../services/toastPosApi';
 
 const { Text } = Typography;
 
@@ -130,6 +136,43 @@ const PosIntegrationsPage = () => {
     geniusStatus === 'connected' ||
     isGeniusMappedForLocation(geniusConnectionData, locationId) ||
     Boolean(geniusConnectionData?.connected);
+  const primaryProviders = primaryPickerProviders({
+    connectedProviders,
+    squareConnected: squareStatus === 'connected',
+    toastConnected,
+    geniusConnected,
+  });
+
+  const attachProviderToLocation = async (provider) => {
+    if (provider === 'genius' && !isGeniusMappedForLocation(geniusConnectionData, locationId)) {
+      const accountNumber = (geniusConnectionData?.locations || []).find(
+        (row) => row?.account_number
+      )?.account_number;
+      if (!accountNumber) {
+        throw new Error('Genius location is missing.');
+      }
+      await mapGeniusLocation({
+        restaurant_id: restaurantId,
+        account_number: accountNumber,
+        growlio_location_id: locationId,
+      });
+      await checkGeniusStatus?.(restaurantId);
+    }
+    if (provider === 'toast' && !isToastMappedForLocation(toastConnectionData, locationId)) {
+      const toastGuid = (toastConnectionData?.locations || []).find(
+        (row) => row?.toast_restaurant_guid
+      )?.toast_restaurant_guid;
+      if (!toastGuid) {
+        throw new Error('Toast location is missing.');
+      }
+      await mapToastLocation({
+        restaurant_id: restaurantId,
+        toast_restaurant_guid: toastGuid,
+        growlio_location_id: locationId,
+      });
+      await checkToastStatus?.(restaurantId);
+    }
+  };
 
   const enhancedIntegrations = useMemo(() => {
     const list = Array.isArray(integrations) && integrations.length > 0
@@ -293,7 +336,7 @@ const PosIntegrationsPage = () => {
         </Card>
       )}
 
-      {connectedProviders.length > 0 && (
+      {primaryProviders.length > 0 && (
         <Card className="mb-6 border border-gray-100 shadow-lg">
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <div>
@@ -303,7 +346,7 @@ const PosIntegrationsPage = () => {
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              {connectedProviders.map((provider) => (
+              {primaryProviders.map((provider) => (
                 <Button
                   key={provider}
                   type={primaryProvider === provider ? 'primary' : 'default'}
@@ -312,6 +355,7 @@ const PosIntegrationsPage = () => {
                     if (!restaurantId || !locationId || provider === primaryProvider) return;
                     setSavingPrimary(true);
                     try {
+                      await attachProviderToLocation(provider);
                       const data = await setPosPrimary({
                         restaurantId,
                         locationId,
