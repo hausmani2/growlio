@@ -4,9 +4,12 @@ import {
   daySalesBreakdownParts,
   isSalesReview,
   closeOutDayNetSales,
+  closeOutDaySalesAmount,
   posUnallocatedAmount,
   reportedSalesAmount,
   salesBasisNote,
+  shouldShowPosSales,
+  storedPosUnallocatedAmount,
   weekHasPosUnallocated,
 } from './salesBasis.js';
 
@@ -94,6 +97,22 @@ describe('sales basis notes', () => {
     );
   });
 
+  it('Close Out keeps Genius POS sales when net was saved without that column', () => {
+    assert.equal(
+      closeOutDaySalesAmount({
+        sales_basis: 'manual',
+        sales_review: true,
+        reported_sales: null,
+        net_sales_actual: '0.00',
+        actual_sales_in_store: '0.00',
+        actual_sales_app_online: '0.00',
+        actual_sales_online: '0.00',
+        actual_sales_pos_unallocated: '718.20',
+      }),
+      718.2
+    );
+  });
+
   it('Close Out still sums Square channel sales when they are present', () => {
     assert.equal(
       closeOutDayNetSales(
@@ -109,6 +128,33 @@ describe('sales basis notes', () => {
       ),
       55
     );
+  });
+
+  it('Edit Actual Sales keeps an explicit POS zero instead of substituting net', () => {
+    const day = {
+      salesBasis: 'net_only',
+      netSalesActual: '718.20',
+      actualSalesInStore: 0,
+      actualSalesAppOnline: 0,
+      actualSalesOnline: 0,
+      actualSalesPosUnallocated: 0,
+    };
+    assert.equal(posUnallocatedAmount(day), 718.2);
+    assert.equal(storedPosUnallocatedAmount(day), 0);
+    assert.equal(
+      closeOutDayNetSales(
+        day,
+        { in_store: true, from_app: true, online: true },
+        [],
+        { fallbackToNet: false }
+      ),
+      0
+    );
+  });
+
+  it('shows the POS column for Genius even when this week still has no POS amount', () => {
+    assert.equal(shouldShowPosSales([{ salesBasis: 'net' }], 'genius'), true);
+    assert.equal(shouldShowPosSales([{ salesBasis: 'net' }], 'square'), false);
   });
 
   it('weekly Close Out total adds POS unallocated without double-counting Square channels', () => {

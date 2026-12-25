@@ -1151,6 +1151,7 @@ const Dashboard = () => {
                     refreshDashboardData={refreshDashboardData}
                     onOpenSection={setCloseDayPane}
                     isSquareConnected={isPosConnected}
+                    posProvider={closeOutPosProvider}
                   />
                 </div>
                 <div hidden={closeDayPane !== 'sales'}>
@@ -1160,6 +1161,7 @@ const Dashboard = () => {
                     dashboardData={dashboardData}
                     refreshDashboardData={refreshDashboardData}
                     dashboardLoading={dashboardLoading}
+                    posProvider={closeOutPosProvider}
                   />
                 </div>
                 <div hidden={closeDayPane !== 'cogs'}>
@@ -1215,6 +1217,7 @@ const Dashboard = () => {
                   dashboardData={dashboardData}
                   refreshDashboardData={refreshDashboardData}
                   dashboardLoading={dashboardLoading}
+                  posProvider={closeOutPosProvider}
                 />
               </Card>
             )}

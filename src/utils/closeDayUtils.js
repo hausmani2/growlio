@@ -54,6 +54,7 @@ export const dayHasEnteredActuals = (entry) => {
     parseAmount(sales.actual_sales_in_store) > 0 ||
     parseAmount(sales.actual_sales_app_online) > 0 ||
     parseAmount(sales.actual_sales_online) > 0 ||
+    parseAmount(sales.actual_sales_pos_unallocated) > 0 ||
     parseAmount(sales.daily_tickets) > 0 ||
     parseAmount(labor.labor_hours_actual) > 0 ||
     parseAmount(labor.actual_labor_dollars) > 0 ||

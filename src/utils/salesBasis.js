@@ -20,7 +20,7 @@ function amountOf(value) {
   return Number.isFinite(amount) ? amount : 0;
 }
 
-export function channelSalesTotal(day, channelsConfig = {}, providers = []) {
+export function channelSalesTotal(day, channelsConfig = {}, providers = [], options = {}) {
   if (!day) return 0;
   let total = 0;
   if (channelsConfig.in_store) {
@@ -43,16 +43,21 @@ export function channelSalesTotal(day, channelsConfig = {}, providers = []) {
       total += amountOf(value);
     });
   }
-  total += posUnallocatedAmount(day);
+  total += posUnallocatedAmount(day, options);
   return total;
 }
 
-export function posUnallocatedAmount(day) {
+export function storedPosUnallocatedAmount(day) {
+  return posUnallocatedAmount(day, { fallbackToNet: false });
+}
+
+export function posUnallocatedAmount(day, options = {}) {
   if (!day) return 0;
   const stored = amountOf(
     day.actualSalesPosUnallocated ?? day.actual_sales_pos_unallocated
   );
   if (Math.abs(stored) > 0.009) return stored;
+  if (options.fallbackToNet === false) return stored;
   if (basisOf(day) !== 'net_only') return stored;
   const channelOnly =
     amountOf(day.actualSalesInStore ?? day.actual_sales_in_store)
@@ -68,9 +73,28 @@ export function weekHasPosUnallocated(days) {
   ));
 }
 
-export function closeOutDayNetSales(day, channelsConfig = {}, providers = []) {
+export function shouldShowPosSales(days, posProvider) {
+  return posProvider === 'genius' || posProvider === 'toast' || weekHasPosUnallocated(days);
+}
+
+export function closeOutDayNetSales(day, channelsConfig = {}, providers = [], options = {}) {
   // Net Sales is always the sum of applicable columns, including POS unallocated.
-  return channelSalesTotal(day, channelsConfig, providers);
+  return channelSalesTotal(day, channelsConfig, providers, options);
+}
+
+export function closeOutDaySalesAmount(sales) {
+  const reported = reportedSalesAmount(sales);
+  if (reported !== null) return reported;
+  const pos = posUnallocatedAmount(sales);
+  if (Math.abs(pos) > 0.009 || basisOf(sales) === 'net_only') {
+    return channelSalesTotal(
+      sales,
+      { in_store: true, from_app: true, online: true },
+      []
+    );
+  }
+  const net = parseFloat(sales?.netSalesActual ?? sales?.net_sales_actual);
+  return Number.isFinite(net) ? net : 0;
 }
 
 export function reportedSalesAmount(sales) {

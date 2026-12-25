@@ -23,6 +23,7 @@ import {
   roundToCents,
   sumOpenDayValues,
 } from '../../../utils/closeDayUtils';
+import { closeOutDaySalesAmount, posUnallocatedAmount, shouldShowPosSales } from '../../../utils/salesBasis';
 import {
   TARGET_STATUS,
   costResultIsComplete,
@@ -37,6 +38,7 @@ const emptyForm = {
   instore: '',
   online: '',
   fromApp: '',
+  pos: '',
   tickets: '',
   hours: '',
   labor: '',
@@ -230,6 +232,7 @@ const CloseDayOverview = ({
   refreshDashboardData,
   onOpenSection,
   isSquareConnected = false,
+  posProvider = null,
 }) => {
   const {
     saveDashboardData,
@@ -293,7 +296,7 @@ const CloseDayOverview = ({
   const hasDailyEntries = (dashboardData?.daily_entries || []).length > 0;
   const salesBudget = parseAmount(dashboardData?.['Sales Performance']?.sales_budget);
   const salesActual = hasDailyEntries
-    ? sumOpenDayValues(days, (day) => day.sales.net_sales_actual)
+    ? sumOpenDayValues(days, (day) => closeOutDaySalesAmount(day.sales))
     : parseAmount(dashboardData?.['Sales Performance']?.net_sales_actual);
   const salesTickets = hasDailyEntries
     ? sumOpenDayValues(days, (day) => day.sales.daily_tickets)
@@ -329,7 +332,7 @@ const CloseDayOverview = ({
   const dayGlance = useMemo(() => {
     if (!currentDay) return null;
     const daySalesBudget = parseAmount(currentDay.sales.sales_budget);
-    const daySalesActual = parseAmount(currentDay.sales.net_sales_actual);
+    const daySalesActual = closeOutDaySalesAmount(currentDay.sales);
     const daySalesShort = daySalesBudget - daySalesActual;
     const dayTickets = parseAmount(currentDay.sales.daily_tickets);
     const dayAvg = dayTickets > 0
@@ -456,6 +459,7 @@ const CloseDayOverview = ({
       instore: String(parseAmount(day.sales.actual_sales_in_store) || ''),
       online: String(parseAmount(day.sales.actual_sales_online) || ''),
       fromApp: String(parseAmount(day.sales.actual_sales_app_online) || ''),
+      pos: String(posUnallocatedAmount(day.sales) || ''),
       tickets: String(parseAmount(day.sales.daily_tickets) || ''),
       hours: String(parseAmount(day.labor.labor_hours_actual) || ''),
       labor: String(parseAmount(day.labor.actual_labor_dollars) || ''),
@@ -486,6 +490,7 @@ const CloseDayOverview = ({
     const instore = roundToCents(form.instore);
     const online = roundToCents(form.online);
     const fromApp = roundToCents(form.fromApp);
+    const pos = roundToCents(form.pos);
     const tickets = Math.max(0, Math.floor(parseAmount(form.tickets)));
     const hours = roundToCents(form.hours);
     const labor = roundToCents(form.labor);
@@ -498,7 +503,7 @@ const CloseDayOverview = ({
       providerAmounts[key] = amount;
       providerTotal += amount;
     });
-    const net = roundToCents(instore + online + fromApp + providerTotal);
+    const net = roundToCents(instore + online + fromApp + providerTotal + pos);
     const avgTicket = tickets > 0 ? Math.round(net / tickets) : 0;
     const reviewed = closeAfterSave ? !currentDay.reviewed : currentDay.reviewed;
 
@@ -516,6 +521,7 @@ const CloseDayOverview = ({
             actual_sales_in_store: instore,
             actual_sales_app_online: fromApp,
             actual_sales_online: online,
+            actual_sales_pos_unallocated: pos,
             net_sales_actual: net,
             daily_tickets: tickets,
             average_daily_ticket: avgTicket,
@@ -698,6 +704,8 @@ const CloseDayOverview = ({
         <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2.5 mt-4">
           {days.map((day, index) => {
             const status = tileStatus(day);
+            const daySales = closeOutDaySalesAmount(day.sales);
+            const showSales = day.entered || day.reviewed || daySales > 0;
             return (
               <button
                 key={day.dateKey}
@@ -707,6 +715,9 @@ const CloseDayOverview = ({
               >
                 <strong className="block text-slate-800">{day.date.format('ddd')}</strong>
                 <small className="block text-slate-500 mt-1">{day.date.format('MMM D')}</small>
+                {showSales ? (
+                  <span className="block text-sm font-extrabold text-slate-800 mt-1">{formatMoney(daySales)}</span>
+                ) : null}
                 <span className={`block text-xs font-bold mt-2 ${status.status}`}>{status.label}</span>
               </button>
             );
@@ -818,6 +829,14 @@ const CloseDayOverview = ({
                 <label className="grid gap-1 text-sm font-bold text-slate-600">
                   Online sales ($)
                   <Input value={form.online} onChange={(e) => setForm((prev) => ({ ...prev, online: e.target.value }))} />
+                </label>
+              ) : null}
+              {shouldShowPosSales(days.map((day) => day.sales), posProvider)
+                || parseAmount(form.pos) > 0
+                || currentDay?.sales?.sales_basis === 'net_only' ? (
+                <label className="grid gap-1 text-sm font-bold text-slate-600">
+                  {posProvider === 'genius' ? 'Genius sales ($)' : posProvider === 'toast' ? 'Toast sales ($)' : 'POS sales ($)'}
+                  <Input value={form.pos} onChange={(e) => setForm((prev) => ({ ...prev, pos: e.target.value }))} />
                 </label>
               ) : null}
               {providers.map((provider) => {
